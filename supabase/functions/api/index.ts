@@ -1,0 +1,338 @@
+// SECUREX API: one Edge Function, many actions. Runs with service_role, so every action re-checks the caller.
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const BUCKET = "protected-files";
+const MIMES = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime", "application/pdf"];
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+class HttpError extends Error { constructor(public status: number, public code: string) { super(code); } }
+const fail = (status: number, code: string): never => { throw new HttpError(status, code); };
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+const clean = (s: unknown, max = 200) => String(s ?? "").trim().slice(0, max);
+const isEmail = (s: string) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(s);
+const ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const traceCode = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => ALPHA[x % 32]).join("");
+const cfg = async (k: string) => (await admin.from("app_config").select("value").eq("key", k).maybeSingle()).data?.value;
+
+async function who(req: Request) {
+  const token = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
+  const { data, error } = await admin.auth.getUser(token);
+  if (error || !data.user) fail(401, "unauthorized");
+  const { data: p } = await admin.from("profiles").select("id,email,first_name,last_name,is_admin,suspended").eq("id", data.user!.id).single();
+  if (!p) fail(401, "unauthorized");
+  if (p!.suspended) fail(403, "account_suspended");
+  return p!;
+}
+async function limit(key: string, max: number, secs: number) {
+  const { data } = await admin.rpc("hit_rate_limit", { p_key: key, p_limit: max, p_seconds: secs });
+  if (data === false) fail(429, "rate_limited");
+}
+const log = async (owner: string | null, file: string | null, actor: string | null, event: string, result: string, meta: object = {}) => {
+  await admin.from("access_logs").insert({ owner_id: owner, file_id: file, actor_id: actor, event, result, meta });
+};
+const notify = async (user_id: string, kind: string, body: string, file_id: string | null = null) => {
+  await admin.from("notifications").insert({ user_id, kind, body, file_id });
+};
+const wants = async (uid: string, col: "notify_opens" | "notify_capture") =>
+  (await admin.from("user_settings").select(col).eq("user_id", uid).maybeSingle()).data?.[col] !== false;
+const ownFile = async (uid: string, id: string) => {
+  const { data } = await admin.from("secure_files").select("*").eq("id", id).eq("owner_id", uid).maybeSingle();
+  return data ?? fail(404, "not_found");
+};
+
+// Decides whether the caller may open a share, WITHOUT consuming a view.
+async function access(p: any, shareId: string) {
+  const { data: f } = await admin.from("secure_files").select("*").eq("share_id", clean(shareId, 40)).maybeSingle();
+  if (!f || f.upload_state !== "ready") return { state: "not_found", f: null, r: null, owner: false };
+  const { data: r } = await admin.from("file_recipients").select("*").eq("file_id", f.id).eq("recipient_id", p.id).maybeSingle();
+  const owner = f.owner_id === p.id;
+  let state = "ok";
+  if (!owner && !r) state = "not_authorized";
+  else if (f.status !== "active" || r?.status === "revoked") state = "revoked";
+  else if (f.expires_at && new Date(f.expires_at) <= new Date()) state = "expired";
+  else if (!owner && r.status !== "active") state = "pending_key";
+  else if (!owner && f.max_views != null && r.views_used >= f.max_views) state = "exhausted";
+  return { state, f, r, owner };
+}
+const senderOf = async (id: string) => (await admin.from("profiles").select("first_name,email").eq("id", id).single()).data;
+
+const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
+  async config() {
+    return { max_file_mb: Math.min(50, Number(await cfg("max_file_mb")) || 50) };
+  },
+
+  async lookup_recipient(p, a) {
+    await limit(`lookup:${p.id}`, 40, 3600);
+    const email = clean(a.email, 254).toLowerCase();
+    if (!isEmail(email)) fail(400, "bad_email");
+    const { data: prof } = await admin.from("profiles").select("id").eq("email", email).maybeSingle();
+    if (!prof) return { registered: false, public_key: null };
+    const { data: d } = await admin.from("user_devices").select("public_key").eq("user_id", prof.id).is("revoked_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    return { registered: true, public_key: d?.public_key ?? null };
+  },
+
+  async create_share(p, a) {
+    await limit(`share:${p.id}`, 40, 3600);
+    const maxMb = Math.min(50, Number(await cfg("max_file_mb")) || 50);
+    const mime = clean(a.mime_type, 100), size = Number(a.size_bytes);
+    if (!MIMES.includes(mime)) fail(400, "unsupported_type");
+    if (!Number.isFinite(size) || size <= 0 || size > maxMb * 1048576) fail(400, "bad_size");
+    const audience = a.audience === "sender_only" ? "sender_only" : "listed";
+    const maxViews = a.max_views == null ? null : Math.max(1, Math.min(1000, Math.floor(Number(a.max_views)) || 1));
+    const expires = a.expires_at ? new Date(a.expires_at) : null;
+    if (expires && (isNaN(+expires) || +expires <= Date.now())) fail(400, "bad_expiry");
+    if (!a.owner_wrapped_key) fail(400, "missing_key");
+    const emails = audience === "listed"
+      ? [...new Set<string>((a.recipients ?? []).map((r: any) => clean(r.email, 254).toLowerCase()))].filter((e) => isEmail(e) && e !== p.email).slice(0, 20)
+      : [];
+    if (audience === "listed" && emails.length === 0) fail(400, "no_recipients");
+    const { data: f, error } = await admin.from("secure_files").insert({
+      owner_id: p.id, file_name: clean(a.file_name, 200) || "file", mime_type: mime, size_bytes: size, audience,
+      max_views: maxViews, expires_at: expires?.toISOString() ?? null, allow_download: false,
+      block_capture: a.block_capture !== false, owner_wrapped_key: clean(a.owner_wrapped_key, 2000),
+    }).select("id,share_id").single();
+    if (error || !f) fail(500, "create_failed");
+    const path = `${p.id}/${f!.id}.sxe`;
+    await admin.from("secure_files").update({ storage_path: path }).eq("id", f!.id);
+    for (const e of emails) {
+      const wk = clean((a.recipients ?? []).find((r: any) => clean(r.email, 254).toLowerCase() === e)?.wrapped_key, 2000) || null;
+      const { data: prof } = await admin.from("profiles").select("id").eq("email", e).maybeSingle();
+      await admin.from("file_recipients").insert({
+        file_id: f!.id, email: e, recipient_id: prof?.id ?? null, wrapped_key: prof && wk ? wk : null,
+        status: prof && wk ? "active" : "pending_key",
+      });
+    }
+    const { data: up, error: ue } = await admin.storage.from(BUCKET).createSignedUploadUrl(path);
+    if (ue || !up) { await admin.from("secure_files").delete().eq("id", f!.id); fail(500, "upload_url_failed"); }
+    return { file_id: f!.id, share_id: f!.share_id, upload_url: up!.signedUrl };
+  },
+
+  async finalize_share(p, a) {
+    const f: any = await ownFile(p.id, clean(a.file_id, 40));
+    const { data: objs } = await admin.storage.from(BUCKET).list(p.id, { search: `${f.id}.sxe` });
+    if (!objs?.length) fail(409, "upload_missing");
+    await admin.from("secure_files").update({ upload_state: "ready", ciphertext_sha256: clean(a.sha256, 64) }).eq("id", f.id);
+    await log(p.id, f.id, p.id, "file_protected", "ok");
+    const { data: rs } = await admin.from("file_recipients").select("email,recipient_id,status").eq("file_id", f.id);
+    await log(p.id, f.id, p.id, "file_shared", "ok", { recipients: rs?.length ?? 0 });
+    for (const r of rs ?? []) if (r.recipient_id && r.status === "active") await notify(r.recipient_id, "received", `${p.first_name ?? "Someone"} shared a protected file with you.`, f.id);
+    return { ok: true };
+  },
+
+  async list_received(p) {
+    const { data } = await admin.from("file_recipients")
+      .select("status,views_used,secure_files!inner(id,share_id,file_name,mime_type,size_bytes,status,expires_at,max_views,owner_id,upload_state)")
+      .eq("recipient_id", p.id);
+    const rows = (data ?? []).filter((r: any) => r.secure_files.upload_state === "ready");
+    const ids = [...new Set(rows.map((r: any) => r.secure_files.owner_id))];
+    const { data: owners } = ids.length ? await admin.from("profiles").select("id,first_name").in("id", ids) : { data: [] };
+    return { items: rows.map((r: any) => ({ ...r.secure_files, my_status: r.status, views_used: r.views_used, sender_first_name: owners?.find((o: any) => o.id === r.secure_files.owner_id)?.first_name })) };
+  },
+
+  async share_info(p, a) {
+    const x = await access(p, a.share_id);
+    if (x.state === "not_found") return { state: "not_found" };
+    const f: any = x.f;
+    if (x.state === "not_authorized") { await log(f.owner_id, f.id, p.id, "access_denied", "not_authorized"); return { state: "not_authorized" }; }
+    const s = await senderOf(f.owner_id);
+    if (x.state === "ok") await log(f.owner_id, f.id, p.id, "recipient_authenticated", "ok");
+    else await log(f.owner_id, f.id, p.id, "access_denied", x.state);
+    return {
+      state: x.state, sender_first_name: s?.first_name, sender_email: s?.email, file_name: f.file_name, mime_type: f.mime_type,
+      size_bytes: f.size_bytes, max_views: f.max_views, views_used: x.r?.views_used ?? 0, expires_at: f.expires_at,
+      block_capture: f.block_capture, is_owner: x.owner,
+    };
+  },
+
+  async open_file(p, a) {
+    await limit(`open:${p.id}`, 20, 60);
+    const x = await access(p, a.share_id);
+    if (x.state === "not_found") return { state: "not_found" };
+    const f: any = x.f;
+    if (x.state !== "ok") { await log(f.owner_id, f.id, p.id, "access_denied", x.state); return { state: x.state }; }
+    let wrapped: string | null = f.owner_wrapped_key;
+    if (!x.owner) {
+      // Atomic, row-locked allowance check + increment (see consume_view in 0001).
+      const { data: res } = await admin.rpc("consume_view", { p_file: f.id, p_viewer: p.id });
+      if (res !== "ok") return { state: res };
+      wrapped = x.r.wrapped_key;
+    } else await log(f.owner_id, f.id, p.id, "open_attempt", "ok", { owner: true });
+    if (!wrapped) fail(409, "key_unavailable");
+    let trace = "";
+    for (let i = 0; i < 4; i++) {
+      trace = traceCode();
+      const { error } = await admin.from("file_views").insert({ file_id: f.id, viewer_id: p.id, trace_code: trace });
+      if (!error) break;
+      if (i === 3) fail(500, "trace_failed");
+    }
+    const { data: dl, error: de } = await admin.storage.from(BUCKET).createSignedUrl(f.storage_path, 90);
+    if (de || !dl) fail(500, "download_failed");
+    if (!x.owner) {
+      if (await wants(f.owner_id, "notify_opens")) await notify(f.owner_id, "opened", `${p.email} opened ${f.file_name}.`, f.id);
+      if (f.max_views != null && x.r.views_used + 1 >= f.max_views) {
+        await log(f.owner_id, f.id, p.id, "allowance_exhausted", "ok");
+        await notify(f.owner_id, "exhausted", `${p.email} used the last allowed view of ${f.file_name}.`, f.id);
+      }
+    }
+    return {
+      state: "ok", trace_code: trace, wrapped_key: wrapped, download_url: dl!.signedUrl, file_name: f.file_name, mime_type: f.mime_type,
+      size_bytes: f.size_bytes, block_capture: f.block_capture, viewer_email: p.email, share_id: f.share_id, expires_at: f.expires_at,
+    };
+  },
+
+  async end_view(p, a) {
+    await admin.from("file_views").update({ ended_at: new Date().toISOString() }).eq("trace_code", clean(a.trace_code, 16)).eq("viewer_id", p.id).is("ended_at", null);
+    return { ok: true };
+  },
+
+  async list_pending(p) {
+    const { data: files } = await admin.from("secure_files").select("id,owner_wrapped_key").eq("owner_id", p.id).eq("status", "active").eq("upload_state", "ready");
+    if (!files?.length) return { items: [] };
+    const { data: rs } = await admin.from("file_recipients").select("file_id,recipient_id,email").in("file_id", files.map((f: any) => f.id)).eq("status", "pending_key").not("recipient_id", "is", null);
+    const items: unknown[] = [];
+    for (const r of rs ?? []) {
+      const { data: d } = await admin.from("user_devices").select("public_key").eq("user_id", r.recipient_id).is("revoked_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (d) items.push({ file_id: r.file_id, recipient_id: r.recipient_id, email: r.email, owner_wrapped_key: files.find((f: any) => f.id === r.file_id)!.owner_wrapped_key, public_key: d.public_key });
+    }
+    return { items };
+  },
+
+  async complete_key(p, a) {
+    const f: any = await ownFile(p.id, clean(a.file_id, 40));
+    if (f.status !== "active") fail(409, "not_active");
+    const { data } = await admin.from("file_recipients").update({ wrapped_key: clean(a.wrapped_key, 2000), status: "active" })
+      .eq("file_id", f.id).eq("recipient_id", clean(a.recipient_id, 40)).eq("status", "pending_key").select("recipient_id");
+    for (const r of data ?? []) await notify(r.recipient_id, "received", `${p.first_name ?? "Someone"} shared a protected file with you.`, f.id);
+    return { ok: true };
+  },
+
+  async revoke(p, a) {
+    const f: any = await ownFile(p.id, clean(a.file_id, 40));
+    const rid = a.recipient_id ? clean(a.recipient_id, 40) : null;
+    const { data, error } = await admin.rpc("revoke_share", { p_file: f.id, p_owner: p.id, p_recipient: rid, p_reason: clean(a.reason, 200) || null });
+    if (error) fail(403, "not_owner");
+    const { data: rs } = await admin.from("file_recipients").select("recipient_id").eq("file_id", f.id);
+    for (const r of rs ?? []) if (r.recipient_id && (!rid || rid === r.recipient_id)) await notify(r.recipient_id, "revoked", `Access to ${f.file_name} has been revoked by its owner.`, f.id);
+    return { revoked: data };
+  },
+
+  async update_share(p, a) {
+    const f: any = await ownFile(p.id, clean(a.file_id, 40));
+    if (f.status !== "active") fail(409, "not_active");
+    const patch: Record<string, unknown> = {};
+    if ("expires_at" in a) {
+      const d = a.expires_at ? new Date(a.expires_at) : null;
+      if (d && (isNaN(+d) || +d <= Date.now())) fail(400, "bad_expiry");
+      patch.expires_at = d?.toISOString() ?? null;
+    }
+    if ("max_views" in a) patch.max_views = a.max_views == null ? null : Math.max(1, Math.min(1000, Math.floor(Number(a.max_views)) || 1));
+    if ("block_capture" in a) patch.block_capture = !!a.block_capture;
+    if (!Object.keys(patch).length) fail(400, "nothing_to_update");
+    await admin.from("secure_files").update(patch).eq("id", f.id);
+    await log(p.id, f.id, p.id, "permissions_updated", "ok", patch);
+    return { ok: true };
+  },
+
+  async delete_share(p, a) {
+    const f: any = await ownFile(p.id, clean(a.file_id, 40));
+    if (f.storage_path) await admin.storage.from(BUCKET).remove([f.storage_path]);
+    await admin.from("secure_files").delete().eq("id", f.id);
+    await log(p.id, null, p.id, "share_deleted", "ok");
+    return { ok: true };
+  },
+
+  async report_capture(p, a) {
+    const { data: v }: any = await admin.from("file_views").select("file_id,secure_files(owner_id,file_name)").eq("trace_code", clean(a.trace_code, 16)).eq("viewer_id", p.id).maybeSingle();
+    if (!v) fail(404, "not_found");
+    const f = v.secure_files;
+    await log(f.owner_id, v.file_id, p.id, "screenshot_detected", "detected", { trace: a.trace_code });
+    if (await wants(f.owner_id, "notify_capture")) await notify(f.owner_id, "capture", `${p.email} may have captured the screen while viewing ${f.file_name}. You can take back access.`, v.file_id);
+    return { ok: true };
+  },
+
+  async report_abuse(p, a) {
+    await limit(`abuse:${p.id}`, 10, 3600);
+    const { data: f } = await admin.from("secure_files").select("id,owner_id").eq("share_id", clean(a.share_id, 40)).maybeSingle();
+    await admin.from("abuse_reports").insert({ reporter_id: p.id, file_id: f?.id ?? null, reason: clean(a.reason, 500) || "unspecified" });
+    if (f) await log(f.owner_id, f.id, p.id, "abuse_reported", "ok");
+    return { ok: true };
+  },
+
+  async delete_account(p) {
+    const { data: files } = await admin.from("secure_files").select("storage_path").eq("owner_id", p.id);
+    const paths = (files ?? []).map((f: any) => f.storage_path).filter(Boolean);
+    for (let i = 0; i < paths.length; i += 100) await admin.storage.from(BUCKET).remove(paths.slice(i, i + 100));
+    const { data: av } = await admin.storage.from("avatars").list(p.id);
+    if (av?.length) await admin.storage.from("avatars").remove(av.map((o: any) => `${p.id}/${o.name}`));
+    await log(null, null, null, "account_deleted", "ok");
+    const { error } = await admin.auth.admin.deleteUser(p.id);
+    if (error) fail(500, "delete_failed");
+    return { ok: true };
+  },
+
+  // ---- Administration (is_admin only; enforced in the router) ----
+  async admin_stats() {
+    const { data } = await admin.rpc("admin_stats");
+    const db = !(await admin.from("app_config").select("key").limit(1)).error;
+    const st = !(await admin.storage.from(BUCKET).list("", { limit: 1 })).error;
+    return { ...data, health: { database: db, storage: st } };
+  },
+  async admin_users(_p, a) {
+    const q = clean(a.q, 100);
+    let s = admin.from("profiles").select("id,email,first_name,last_name,suspended,is_admin,created_at").order("created_at", { ascending: false }).range(0, 49);
+    if (q) s = s.ilike("email", `%${q.replace(/[%_]/g, "")}%`);
+    return { items: (await s).data ?? [] };
+  },
+  async admin_suspend(p, a) {
+    const id = clean(a.user_id, 40);
+    if (id === p.id) fail(400, "cannot_suspend_self");
+    const on = !!a.suspended;
+    await admin.from("profiles").update({ suspended: on }).eq("id", id);
+    await admin.auth.admin.updateUserById(id, { ban_duration: on ? "876000h" : "none" });
+    await log(null, null, p.id, "admin_action", on ? "suspend" : "unsuspend", { user: id });
+    return { ok: true };
+  },
+  async admin_reports() {
+    return { items: (await admin.from("abuse_reports").select("*").order("created_at", { ascending: false }).limit(50)).data ?? [] };
+  },
+  async admin_resolve_report(p, a) {
+    await admin.from("abuse_reports").update({ status: "resolved" }).eq("id", clean(a.id, 40));
+    await log(null, null, p.id, "admin_action", "resolve_report");
+    return { ok: true };
+  },
+  async admin_events() {
+    const { data } = await admin.from("access_logs").select("id,event,result,created_at,file_id,actor_id").or("result.neq.ok,event.eq.screenshot_detected").order("created_at", { ascending: false }).limit(100);
+    return { items: data ?? [] };
+  },
+  async admin_config_get() {
+    return { items: (await admin.from("app_config").select("*")).data ?? [] };
+  },
+  async admin_config_set(p, a) {
+    const key = clean(a.key, 60);
+    if (key !== "max_file_mb") fail(400, "unknown_key");
+    const v = Math.max(1, Math.min(50, Number(a.value) || 50));
+    await admin.from("app_config").upsert({ key, value: v });
+    await log(null, null, p.id, "admin_action", "config_set", { key, v });
+    return { ok: true };
+  },
+};
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  try {
+    const p = await who(req);
+    const a = await req.json().catch(() => ({}));
+    const h = H[String(a.action)];
+    if (!h) fail(404, "unknown_action");
+    if (String(a.action).startsWith("admin_") && !p.is_admin) fail(403, "forbidden");
+    return json(await h(p, a));
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.code }, e.status);
+    console.error(e);
+    return json({ error: "server_error" }, 500);
+  }
+});

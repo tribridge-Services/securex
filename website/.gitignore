@@ -1,0 +1,4 @@
+node_modules
+.next
+content
+next-env.d.ts

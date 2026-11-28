@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="supported-color-schemes" content="dark">
+<title>SECUREX</title>
+</head>
+<body style="margin:0;padding:0;background:#080B12;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#080B12;">Your SECUREX code is {{ .Token }}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#080B12" style="background:#080B12;">
+<tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
+<tr><td align="center" style="padding-bottom:14px;">
+<img src="https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/securex/main/website/public/securex-logo.png" width="96" height="96" alt="SECUREX" style="display:block;border:0;outline:none;width:96px;height:96px;">
+</td></tr>
+<tr><td align="center" style="padding-bottom:24px;font-family:Inter,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:20px;font-weight:800;letter-spacing:6px;color:#FFFFFF;">SECUREX</td></tr>
+<tr><td bgcolor="#111827" style="background:#111827;border:1px solid #1F2937;border-radius:20px;padding:32px 28px;font-family:Inter,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#FFFFFF;">
+<h1 style="margin:0 0 12px 0;font-size:24px;line-height:1.25;font-weight:700;color:#FFFFFF;">Verify your email</h1>
+<p style="margin:0 0 24px 0;font-size:15px;line-height:1.6;color:#A8B3C7;">Welcome to SECUREX. Use the code below to verify your email address and create your account.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td align="center" bgcolor="#080B12" style="background:#080B12;border:1px solid #1677FF;border-radius:14px;padding:20px 8px;font-family:'SFMono-Regular',Menlo,Consolas,'Courier New',monospace;font-size:34px;line-height:1;font-weight:700;letter-spacing:10px;color:#35A7FF;">{{ .Token }}</td>
+</tr></table>
+<p style="margin:24px 0 0 0;font-size:14px;line-height:1.6;color:#A8B3C7;">Enter this code in the SECUREX app. It expires in 10 minutes and works once.</p>
+<p style="margin:20px 0 0 0;padding-top:20px;border-top:1px solid #1F2937;font-size:13px;line-height:1.6;color:#A8B3C7;"><span style="color:#F5B942;font-weight:700;">Keep it private.</span> SECUREX will never ask you for this code by email, chat or phone. If you did not request it, you can ignore this email and nothing will change.</p>
+<p style="margin:16px 0 0 0;font-size:12px;line-height:1.6;color:#A8B3C7;">Sent to {{ .Email }}</p>
+</td></tr>
+<tr><td align="center" style="padding-top:24px;font-family:Inter,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.7;color:#A8B3C7;">SECUREX &middot; Your Files. Your Control.<br>Created and founded by Ashraf Abdalla.</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
