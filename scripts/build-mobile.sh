@@ -30,5 +30,5 @@ cp -r mobile/android/res/. "$APP/android/app/src/main/res/"
 python3 scripts/patch_android.py "$APP" "$WEB_HOST"
 
 cd "$APP"
-npm install --save @supabase/supabase-js@2 react-native-url-polyfill@2 react-native-svg@15 qrcode-generator@1.4.4
+npm install --save @supabase/supabase-js@2 react-native-url-polyfill@2 react-native-svg@15.8.0 qrcode-generator@1.4.4
 cd android && ./gradlew assembleRelease --no-daemon
