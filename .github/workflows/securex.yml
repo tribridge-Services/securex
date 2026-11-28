@@ -34,14 +34,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: { ref: "${{ github.ref_name }}" }
-      - uses: supabase/setup-cli@v1
-        with: { version: latest }
-      - name: Deploy the API Edge Function
-  env:
-    SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-  run: supabase functions deploy api --remote=${{ secrets.SUPABASE_PROJECT_REF }} --yes
+        with:
+          ref: "${{ github.ref_name }}"
 
+      - uses: supabase/setup-cli@v3
+        with:
+          version: latest
+
+      - name: Deploy the API Edge Function
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          supabase functions deploy api \
+            --remote=${{ secrets.SUPABASE_PROJECT_REF }} \
+            --yes
+  
   apk:
     needs: unpack
     if: ${{ inputs.task != 'deploy-functions' }}
