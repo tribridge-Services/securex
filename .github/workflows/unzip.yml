@@ -1,0 +1,32 @@
+name: Unzip SECUREX
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.WORKFLOW_PAT || secrets.GITHUB_TOKEN }}
+      - name: Unzip into folders and commit
+        env:
+          HAS_PAT: ${{ secrets.WORKFLOW_PAT != '' }}
+        run: |
+          ZIP=$(ls *.zip 2>/dev/null | head -n 1 || true)
+          if [ -z "$ZIP" ]; then echo "No .zip file found in the repo root. Upload securex.zip first."; exit 1; fi
+          if [ "$HAS_PAT" = "true" ]; then
+            unzip -oq "$ZIP" -x '__MACOSX/*'
+          else
+            unzip -oq "$ZIP" -x '__MACOSX/*' '.github/*'
+            echo "No WORKFLOW_PAT secret: skipped .github/workflows (paste securex.yml by hand)."
+          fi
+          rm -f "$ZIP"
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Unzip SECUREX into folders" || echo "Nothing new to commit."
+          git push
+          echo "Top-level folders now in the repo:"
+          ls -a

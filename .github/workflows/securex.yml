@@ -1,0 +1,81 @@
+name: SECUREX
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "What to run"
+        type: choice
+        options: [deploy-functions, build-apk, both]
+        default: deploy-functions
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack securex.zip into the repository (phone-friendly upload)
+        run: |
+          if [ -f securex.zip ]; then
+            unzip -oq securex.zip -x '__MACOSX/*' '.github/*'
+            rm securex.zip
+            git config user.name "github-actions"
+            git config user.email "actions@users.noreply.github.com"
+            git add -A -- . ':!.github'
+            git commit -m "Unpack SECUREX source" || true
+            git push
+          else
+            echo "No securex.zip found; source already unpacked."
+          fi
+
+  functions:
+    needs: unpack
+    if: ${{ inputs.task != 'build-apk' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.ref_name }}" }
+      - uses: supabase/setup-cli@v1
+        with: { version: latest }
+      - name: Deploy the API Edge Function
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase functions deploy api --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}"
+
+  apk:
+    needs: unpack
+    if: ${{ inputs.task != 'deploy-functions' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.ref_name }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Build release APK
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          WEB_HOST: ${{ secrets.WEB_HOST }}
+          CONTACT_EMAIL: ${{ secrets.CONTACT_EMAIL }}
+        run: bash scripts/build-mobile.sh
+      - name: Signing fingerprint for Android App Links
+        run: |
+          FP=$(keytool -list -v -keystore build/SecureX/android/app/debug.keystore -storepass android 2>/dev/null | grep 'SHA256:' | head -1 | sed 's/.*SHA256: *//')
+          cp build/SecureX/android/app/build/outputs/apk/release/app-release.apk build/securex.apk
+          {
+            echo "### SECUREX APK built"
+            echo "- Package: com.ashrafabdalla.securex"
+            echo "- Version: 1.0.0 (code 1)"
+            echo "- Signing SHA-256 (put this in Render as ANDROID_SHA256): \`$FP\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: securex-apk, path: build/securex.apk }
+      - name: Publish APK as a GitHub Release (stable download link)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: SECUREX Android APK
+          body: "Latest SECUREX debug-signed APK. Package com.ashrafabdalla.securex, version 1.0.0."
+          files: build/securex.apk
