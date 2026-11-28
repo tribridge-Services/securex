@@ -38,9 +38,9 @@ jobs:
       - uses: supabase/setup-cli@v1
         with: { version: latest }
       - name: Deploy the API Edge Function
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: supabase functions deploy api --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}"
+  env:
+    SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+  run: supabase functions deploy api --remote=${{ secrets.SUPABASE_PROJECT_REF }} --yes
 
   apk:
     needs: unpack
