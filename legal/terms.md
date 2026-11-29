@@ -13,17 +13,23 @@ Taking back access stops future opens. It cannot erase what a person already saw
 ## 4. Screenshot limits
 Screenshot and recording blocking works only on supported Android devices. External cameras and modified devices cannot be controlled.
 
-## 5. Watermarks and tracing
+## 5. View only
+SECUREX provides no way to edit, save or export a protected file. It cannot stop a camera or screenshot of what is displayed.
+
+## 6. Watermarks and tracing
 Viewers' emails are shown on screen and logged. A watermark and trace code are evidence, not proof of who physically held the device.
 
-## 6. Accounts
+## 7. Browser links
+Browser links trade some protection for convenience. They cannot block screenshots, and the key is carried in the link you share. Use private (app) mode for sensitive files.
+
+## 8. Accounts
 Sign-in is by emailed one-time code. You are responsible for your email account. We may suspend accounts that break these terms or abuse the service.
 
-## 7. No guarantee
+## 9. No guarantee
 The service is provided as is, without warranties. Do not rely on it as your only protection for life-critical secrets.
 
-## 8. Changes
+## 10. Changes
 We may update these terms and will show the new version in the app and on the website.
 
-## 9. Contact
+## 11. Contact
 [contact email]

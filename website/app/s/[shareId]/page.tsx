@@ -20,7 +20,8 @@ export default function Share({ params }: { params: { shareId: string } }) {
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data }) => {
       if (!data.session) return;
-      try { const r = await api('share_info', { share_id: id }); setState(r.state); setWho(r.sender_first_name ?? ''); } catch {}
+      // peek: this page only says a file was shared. It must never lock the share to this browser, because the file opens in the app.
+      try { const r = await api('share_info', { share_id: id, peek: true }); setState(r.state); setWho(r.sender_first_name ?? ''); } catch {}
     });
   }, [id]);
   const intent = `intent://s/${id}#Intent;scheme=securex;package=${ANDROID_PACKAGE};S.browser_fallback_url=${encodeURIComponent(APK_URL)};end`;

@@ -1,5 +1,6 @@
 import {supabase} from './supabase';
 import {SUPABASE_URL, SUPABASE_ANON_KEY} from './config';
+import {deviceId} from './device';
 
 const ERR: Record<string, string> = {
   unauthorized: 'Your session expired. Sign in again.',
@@ -18,6 +19,7 @@ const ERR: Record<string, string> = {
 };
 export const friendly = (e: any): string => {
   const m = String(e?.message ?? e ?? '');
+  if (m.startsWith('{') || m.length > 200) return 'Something went wrong on the server. Try again in a minute.';
   if (/Network request failed|timeout|Failed to connect|Unable to resolve host|upload_failed|download_failed/i.test(m)) return 'No connection, or the connection dropped. Check your network and try again.';
   return ERR[m] ?? m ?? 'Something went wrong. Try again.';
 };
@@ -27,7 +29,8 @@ export async function api<T = any>(action: string, body: object = {}): Promise<T
   const res = await fetch(`${SUPABASE_URL}/functions/v1/api`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${data.session?.access_token ?? ''}`},
-    body: JSON.stringify({action, ...body}),
+    // device_id lets the server lock a share to the first device that opens it (see supabase/functions/api).
+    body: JSON.stringify({action, device_id: await deviceId(), ...body}),
   });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error ?? 'server_error');

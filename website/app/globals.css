@@ -34,3 +34,9 @@ footer{border-top:1px solid var(--line);padding:32px 0;color:var(--sub);font-siz
 @keyframes draw{to{stroke-dashoffset:0}}@keyframes pulse{50%{stroke:#fff;transform:scale(1.07)}}@keyframes spin{to{transform:rotate(360deg)}}
 @media(max-width:760px){.hero{grid-template-columns:1fr;padding-top:40px}.hero .logo{max-width:180px;order:-1}nav{margin-left:0}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.logo.animated .shield{stroke-dashoffset:0}}
+.viewer{position:relative;background:#000;border-radius:16px;overflow:hidden;transition:filter .2s}
+.viewer.blurred{filter:blur(22px)}
+.viewer canvas,.viewer video{display:block;max-width:100%;max-height:78vh;margin:0 auto;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.wm{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.wm div{position:absolute;transform:rotate(-22deg);color:rgba(255,255,255,.42);font-size:11px;font-weight:700;white-space:pre-line;text-align:left;text-shadow:0 0 3px rgba(0,0,0,.75);transition:left 1.2s,top 1.2s}
+@media print{body *{display:none!important}}

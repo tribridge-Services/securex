@@ -33,6 +33,18 @@ export default function Dashboard() {
     try { await api('revoke', { file_id: f.id }); await load(); } catch (e: any) { setErr(e.message); }
     setBusy('');
   }
+  async function extend(f: any) {
+    if (busy) return;
+    setBusy(f.id); setErr('');
+    try { await api('update_share', { file_id: f.id, expires_at: new Date(Math.max(Date.now(), f.expires_at ? +new Date(f.expires_at) : 0) + 7 * 864e5).toISOString() }); await load(); } catch (e: any) { setErr(e.message); }
+    setBusy('');
+  }
+  async function removeShare(f: any) {
+    if (busy || !confirm(`Delete "${f.file_name}" and its access records for good?`)) return;
+    setBusy(f.id); setErr('');
+    try { await api('delete_share', { file_id: f.id }); await load(); } catch (e: any) { setErr(e.message); }
+    setBusy('');
+  }
   async function del() {
     if (!confirm('Delete your account and all your shares permanently?') || !confirm('This cannot be undone. Delete forever?')) return;
     try { await api('delete_account'); await supabase.auth.signOut(); r.replace('/'); } catch (e: any) { setErr(e.message); }
@@ -44,7 +56,7 @@ export default function Dashboard() {
       <p className="eyebrow">Dashboard</p><h1 style={{ fontSize: 34 }}>Welcome, {profile.first_name || profile.email}</h1>
       <div className="grid">{[['Protected files', stats?.files], ['Active shares', stats?.active], ['Revoked', stats?.revoked], ['Total views', stats?.views]].map(([l, v]) =>
         <div className="card" key={l as string}><h2 style={{ color: 'var(--electric)', margin: 0 }}>{v ?? '–'}</h2><p className="sub">{l}</p></div>)}</div>
-      <p className="sub">To protect a new file, open the SECUREX Android app. <Link href="/how-it-works">Get the app</Link></p>
+      <p className="sub">Protect a new file <Link href="/protect">on the web</Link> or in the Android app. <Link href="/how-it-works">Get the app</Link></p>
       {err ? <p className="err">{err}</p> : null}
       <h2 style={{ marginTop: 32 }}>My shared files</h2>
       <div className="scroll"><table><thead><tr><th>File</th><th>Recipients</th><th>Shared</th><th>Views</th><th>Status</th><th></th></tr></thead><tbody>
@@ -52,7 +64,7 @@ export default function Dashboard() {
           const s = st(f); const c = s === 'active' ? 'var(--ok)' : s === 'revoked' ? 'var(--danger)' : 'var(--warn)';
           return <tr key={f.id}><td>{f.file_name}</td><td>{f.file_recipients.map((x: any) => x.email).join(', ') || 'Only me'}</td><td>{new Date(f.created_at).toLocaleDateString()}</td>
             <td>{f.file_recipients.reduce((n: number, x: any) => n + x.views_used, 0)}</td><td><span className="badge" style={{ color: c, borderColor: c }}>{s.toUpperCase()}</span></td>
-            <td>{s === 'active' ? <button className="btn danger small" disabled={busy === f.id} onClick={() => takeBack(f)}>Take back</button> : null}</td></tr>;
+            <td><div className="row" style={{ margin: 0 }}>{s !== 'revoked' ? <button className="btn ghost small" disabled={busy === f.id} onClick={() => extend(f)}>+7 days</button> : null}{s === 'active' ? <button className="btn danger small" disabled={busy === f.id} onClick={() => takeBack(f)}>Take back</button> : null}<button className="btn ghost small" disabled={busy === f.id} onClick={() => removeShare(f)}>Delete</button></div></td></tr>;
         })}</tbody></table></div>
       <h2 style={{ marginTop: 32 }}>Recent activity</h2>
       <div className="card">{logs.length === 0 ? <p className="sub">Nothing yet.</p> : logs.map(l => <p key={l.id}>{EV[l.event] ?? l.event}{l.result && l.result !== 'ok' ? ` (${l.result})` : ''} <span className="sub">· {new Date(l.created_at).toLocaleString()}</span></p>)}</div>

@@ -149,6 +149,11 @@ class SecureXModule(private val rc: ReactApplicationContext) : ReactContextBaseJ
 
   @ReactMethod fun ensureDeviceKey(p: Promise) = async(p) { devicePublic() }
 
+  /** 256 random bits (base64url, 43 chars). Used as this phone's device ID for the one-device-per-share rule. */
+  @ReactMethod fun randomId(p: Promise) = async(p) {
+    Base64.encodeToString(Sx.newKey(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+  }
+
   @ReactMethod fun rewrap(wrapped: String, newPub: String, p: Promise) = async(p) {
     val k = unwrap(wrapped)
     try { wrap(newPub, k) } finally { k.fill(0) }
@@ -156,7 +161,7 @@ class SecureXModule(private val rc: ReactApplicationContext) : ReactContextBaseJ
 
   // ---------- encrypt / decrypt ----------
   /** pubs[0] is this device's own key; "" entries mean "recipient has no key yet". Returns wrapped keys in the same order. */
-  @ReactMethod fun encryptAndWrap(uri: String, out: String, pubs: ReadableArray, p: Promise) = async(p) {
+  @ReactMethod fun encryptAndWrap(uri: String, out: String, pubs: ReadableArray, withKey: Boolean, p: Promise) = async(p) {
     val key = Sx.newKey()
     try {
       val f = File(out)
@@ -171,8 +176,15 @@ class SecureXModule(private val rc: ReactApplicationContext) : ReactContextBaseJ
       m.putString("sha256", sha)
       m.putDouble("size", f.length().toDouble())
       m.putArray("wrapped", w)
+      if (withKey) m.putString("key", Base64.encodeToString(key, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
       m
     } finally { key.fill(0) }
+  }
+
+  /** Browser-delivery links only: returns the file key (base64url) so it can ride in the link fragment. */
+  @ReactMethod fun exportKey(wrapped: String, p: Promise) = async(p) {
+    val k = unwrap(wrapped)
+    try { Base64.encodeToString(k, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING) } finally { k.fill(0) }
   }
 
   @ReactMethod fun decryptWrapped(inPath: String, wrapped: String, outPath: String, p: Promise) = async(p) {

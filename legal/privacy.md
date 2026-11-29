@@ -12,11 +12,15 @@ Version 1.0. SECUREX is created and operated by Ashraf Abdalla.
 - Recipient email addresses you enter.
 - The public key of each of your devices, and a device label such as the phone model.
 - Access records: who opened a file, when, whether access was allowed or denied, and a trace code for each viewing session.
+- A device identifier. Your phone or browser creates a random ID and keeps it on the device. We store only a one-way hash of it, together with the time it was first used, against each file shared with you. A shared file is locked to the first device it is opened on, and any other device is refused. Clearing your browser data or using a private window makes your browser look like a new device.
 - In-app notifications and, if someone reports a file, the abuse report.
 - Network logs kept by our hosting providers (Supabase and Render), which may include IP addresses.
 
 ## What we cannot see
 The contents of your files, and the keys that unlock them. Keys are sealed to each recipient's phone, so the server cannot open them. We hold encrypted data and metadata so that recipients can open a file and you can take access back.
+
+## Browser links
+If you choose a browser link, the decryption key is placed in the part of the link after the # sign. Browsers do not send that part to our servers, so we still cannot read the file. Anyone who has the full link and can sign in with a listed email address can open it, so share it only with the people you listed. If you protect a file on the website, your browser encrypts it before upload, and the key is shown to you once in the link and is not stored by us. Receivers on the website have a sign-in session that ends when they close the tab; the random device ID described above stays in the browser so the same device is recognised the next time. When someone signed in with an address that is not on your list tries to open a file, we record it and tell you.
 
 ## Watermarks and logging
 When you open a protected file, your email address and a trace code appear on screen, and the sender can see that you opened it, when, and for how long. If your device detects a screen capture, the sender is told.

@@ -17,8 +17,13 @@ export function Auth() {
     setBusy(true); setErr('');
     const {error} = await fn();
     setBusy(false);
-    if (error) setErr(/rate|limit/i.test(error.message) ? 'Too many codes requested. Wait a few minutes and try again.' : /expired|invalid/i.test(error.message) ? 'That code is wrong or has expired. Request a new one.' : error.message);
-    else after?.();
+    if (error) {
+      const raw = String(error.message ?? '');
+      const m = raw.startsWith('{') || raw.length > 200 ? '' : raw; // never show raw server dumps
+      setErr(/rate|limit/i.test(m) ? 'Too many codes requested. Wait a few minutes and try again.'
+        : /expired|invalid/i.test(m) ? 'That code is wrong or has expired. Request a new one.'
+        : m || 'The server could not send your code right now (error 500). Wait a minute and try again. If it keeps happening, the email settings need fixing.');
+    } else after?.();
   };
   return (
     <Screen>

@@ -1,5 +1,6 @@
 // SECUREX API: one Edge Function, many actions. Runs with service_role, so every action re-checks the caller.
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { deviceHash } from "./device.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const BUCKET = "protected-files";
@@ -22,14 +23,18 @@ async function who(req: Request) {
   const token = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
   const { data, error } = await admin.auth.getUser(token);
   if (error || !data.user) fail(401, "unauthorized");
+  if (!data.user!.email_confirmed_at) fail(403, "email_unverified"); // only OTP-verified emails count as identity
   const { data: p } = await admin.from("profiles").select("id,email,first_name,last_name,is_admin,suspended").eq("id", data.user!.id).single();
   if (!p) fail(401, "unauthorized");
   if (p!.suspended) fail(403, "account_suspended");
-  return p!;
+  return { ...p!, email: (data.user!.email ?? "").toLowerCase() }; // identity = the verified auth email
+}
+async function allow(key: string, max: number, secs: number) {
+  const { data } = await admin.rpc("hit_rate_limit", { p_key: key, p_limit: max, p_seconds: secs });
+  return data !== false;
 }
 async function limit(key: string, max: number, secs: number) {
-  const { data } = await admin.rpc("hit_rate_limit", { p_key: key, p_limit: max, p_seconds: secs });
-  if (data === false) fail(429, "rate_limited");
+  if (!(await allow(key, max, secs))) fail(429, "rate_limited");
 }
 const log = async (owner: string | null, file: string | null, actor: string | null, event: string, result: string, meta: object = {}) => {
   await admin.from("access_logs").insert({ owner_id: owner, file_id: file, actor_id: actor, event, result, meta });
@@ -44,19 +49,39 @@ const ownFile = async (uid: string, id: string) => {
   return data ?? fail(404, "not_found");
 };
 
-// Decides whether the caller may open a share, WITHOUT consuming a view.
-async function access(p: any, shareId: string) {
+// One device per recipient: the first device that gets this far is remembered, and only that device may use the
+// share from then on (as many sign-ins and views as the share allows). Any other device gets "device_locked".
+// The check is atomic in Postgres (bind_device, migration 0004), so two devices arriving together cannot both win.
+async function deviceGate(fileId: string, viewerId: string, rawDeviceId: unknown): Promise<string> {
+  const h = await deviceHash(rawDeviceId);
+  if (!h) return "device_required"; // missing or malformed ID (old client, tampered request): fail closed
+  const { data, error } = await admin.rpc("bind_device", { p_file: fileId, p_viewer: viewerId, p_device: h });
+  if (error) { console.error("bind_device failed (is migration 0004 applied?)", error.message); fail(500, "device_check_failed"); }
+  return data === "bound" || data === "ok" ? "ok" : data === "device_locked" ? "device_locked" : "not_authorized";
+}
+
+// Decides whether the caller may open a share, WITHOUT consuming a view. Unless it is a landing-page `peek`
+// (which never hands out a file or locks a device), it also applies the one-device rule above.
+// The owner is not device-locked.
+async function access(p: any, shareId: string, via: { device?: unknown; peek?: boolean }) {
   const { data: f } = await admin.from("secure_files").select("*").eq("share_id", clean(shareId, 40)).maybeSingle();
   if (!f || f.upload_state !== "ready") return { state: "not_found", f: null, r: null, owner: false };
   const { data: r } = await admin.from("file_recipients").select("*").eq("file_id", f.id).eq("recipient_id", p.id).maybeSingle();
   const owner = f.owner_id === p.id;
   let state = "ok";
-  if (!owner && !r) state = "not_authorized";
+  if (!owner && (!r || r.email !== p.email)) state = "not_authorized"; // must be the exact listed, verified email
   else if (f.status !== "active" || r?.status === "revoked") state = "revoked";
   else if (f.expires_at && new Date(f.expires_at) <= new Date()) state = "expired";
   else if (!owner && r.status !== "active") state = "pending_key";
   else if (!owner && f.max_views != null && r.views_used >= f.max_views) state = "exhausted";
+  else if (!owner && !via.peek) state = await deviceGate(f.id, p.id, via.device);
   return { state, f, r, owner };
+}
+// A second device signed in as a listed recipient: record it and tell the owner (at most once an hour per person).
+async function deviceDenied(f: any, p: any) {
+  await log(f.owner_id, f.id, p.id, "access_denied", "device_locked");
+  if ((await allow(`devlock:${f.id}:${p.id}`, 1, 3600)) && (await wants(f.owner_id, "notify_opens")))
+    await notify(f.owner_id, "denied", `${p.email} signed in on a different device and tried to open ${f.file_name}. Access was denied because the file is locked to the first device that opened it.`, f.id);
 }
 const senderOf = async (id: string) => (await admin.from("profiles").select("first_name,email").eq("id", id).single()).data;
 
@@ -82,18 +107,24 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     if (!MIMES.includes(mime)) fail(400, "unsupported_type");
     if (!Number.isFinite(size) || size <= 0 || size > maxMb * 1048576) fail(400, "bad_size");
     const audience = a.audience === "sender_only" ? "sender_only" : "listed";
+    // "web" = the recipient opens it in a browser; the file key travels in the link fragment, never to this server.
+    const delivery = a.delivery === "web" ? "web" : "app";
+    if (delivery === "web" && (audience !== "listed" || mime === "application/pdf")) fail(400, "web_unsupported");
     const maxViews = a.max_views == null ? null : Math.max(1, Math.min(1000, Math.floor(Number(a.max_views)) || 1));
     const expires = a.expires_at ? new Date(a.expires_at) : null;
     if (expires && (isNaN(+expires) || +expires <= Date.now())) fail(400, "bad_expiry");
-    if (!a.owner_wrapped_key) fail(400, "missing_key");
+    // Browser links carry the key in the link, so they always expire (30 days at most).
+    const cap = new Date(Date.now() + 30 * 864e5);
+    const expiresAt = delivery === "web" && (!expires || expires > cap) ? cap : expires;
+    if (!a.owner_wrapped_key && delivery !== "web") fail(400, "missing_key");
     const emails = audience === "listed"
       ? [...new Set<string>((a.recipients ?? []).map((r: any) => clean(r.email, 254).toLowerCase()))].filter((e) => isEmail(e) && e !== p.email).slice(0, 20)
       : [];
     if (audience === "listed" && emails.length === 0) fail(400, "no_recipients");
     const { data: f, error } = await admin.from("secure_files").insert({
-      owner_id: p.id, file_name: clean(a.file_name, 200) || "file", mime_type: mime, size_bytes: size, audience,
-      max_views: maxViews, expires_at: expires?.toISOString() ?? null, allow_download: false,
-      block_capture: a.block_capture !== false, owner_wrapped_key: clean(a.owner_wrapped_key, 2000),
+      owner_id: p.id, file_name: clean(a.file_name, 200) || "file", mime_type: mime, size_bytes: size, audience, delivery,
+      max_views: maxViews, expires_at: expiresAt?.toISOString() ?? null, allow_download: false,
+      block_capture: a.block_capture !== false, owner_wrapped_key: a.owner_wrapped_key ? clean(a.owner_wrapped_key, 2000) : null,
     }).select("id,share_id").single();
     if (error || !f) fail(500, "create_failed");
     const path = `${p.id}/${f!.id}.sxe`;
@@ -101,14 +132,16 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     for (const e of emails) {
       const wk = clean((a.recipients ?? []).find((r: any) => clean(r.email, 254).toLowerCase() === e)?.wrapped_key, 2000) || null;
       const { data: prof } = await admin.from("profiles").select("id").eq("email", e).maybeSingle();
+      const live = delivery === "web" || !!(prof && wk);
       await admin.from("file_recipients").insert({
-        file_id: f!.id, email: e, recipient_id: prof?.id ?? null, wrapped_key: prof && wk ? wk : null,
-        status: prof && wk ? "active" : "pending_key",
+        file_id: f!.id, email: e, recipient_id: prof?.id ?? null,
+        wrapped_key: delivery === "web" ? null : prof && wk ? wk : null,
+        status: live ? "active" : "pending_key",
       });
     }
     const { data: up, error: ue } = await admin.storage.from(BUCKET).createSignedUploadUrl(path);
     if (ue || !up) { await admin.from("secure_files").delete().eq("id", f!.id); fail(500, "upload_url_failed"); }
-    return { file_id: f!.id, share_id: f!.share_id, upload_url: up!.signedUrl };
+    return { file_id: f!.id, share_id: f!.share_id, upload_url: up!.signedUrl, upload_token: up!.token, upload_path: up!.path };
   },
 
   async finalize_share(p, a) {
@@ -125,7 +158,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
 
   async list_received(p) {
     const { data } = await admin.from("file_recipients")
-      .select("status,views_used,secure_files!inner(id,share_id,file_name,mime_type,size_bytes,status,expires_at,max_views,owner_id,upload_state)")
+      .select("status,views_used,secure_files!inner(id,share_id,file_name,mime_type,size_bytes,status,expires_at,max_views,owner_id,upload_state,delivery)")
       .eq("recipient_id", p.id);
     const rows = (data ?? []).filter((r: any) => r.secure_files.upload_state === "ready");
     const ids = [...new Set(rows.map((r: any) => r.secure_files.owner_id))];
@@ -134,26 +167,40 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
   },
 
   async share_info(p, a) {
-    const x = await access(p, a.share_id);
+    await limit(`info:${p.id}`, 60, 60);
+    // `peek` is for the app-link landing page, which only shows "a file was shared with you". It never locks a device.
+    const peek = a.peek === true;
+    const x = await access(p, a.share_id, { device: a.device_id, peek });
     if (x.state === "not_found") return { state: "not_found" };
     const f: any = x.f;
-    if (x.state === "not_authorized") { await log(f.owner_id, f.id, p.id, "access_denied", "not_authorized"); return { state: "not_authorized" }; }
+    if (x.state === "not_authorized") {
+      await log(f.owner_id, f.id, p.id, "access_denied", "not_authorized");
+      if ((await allow(`denied:${f.id}:${p.id}`, 1, 3600)) && (await wants(f.owner_id, "notify_opens")))
+        await notify(f.owner_id, "denied", `${p.email} signed in and tried to open ${f.file_name}, but is not on your list. Access was denied.`, f.id);
+      return { state: "not_authorized" };
+    }
+    if (x.state === "device_locked") { await deviceDenied(f, p); return { state: "device_locked" }; } // no file details for another device
+    if (x.state === "device_required") return { state: "device_required" };
     const s = await senderOf(f.owner_id);
     if (x.state === "ok") await log(f.owner_id, f.id, p.id, "recipient_authenticated", "ok");
     else await log(f.owner_id, f.id, p.id, "access_denied", x.state);
+    if (peek) return { state: x.state, sender_first_name: s?.first_name };
     return {
       state: x.state, sender_first_name: s?.first_name, sender_email: s?.email, file_name: f.file_name, mime_type: f.mime_type,
       size_bytes: f.size_bytes, max_views: f.max_views, views_used: x.r?.views_used ?? 0, expires_at: f.expires_at,
-      block_capture: f.block_capture, is_owner: x.owner,
+      block_capture: f.block_capture, is_owner: x.owner, delivery: f.delivery,
     };
   },
 
   async open_file(p, a) {
     await limit(`open:${p.id}`, 20, 60);
-    const x = await access(p, a.share_id);
+    const x = await access(p, a.share_id, { device: a.device_id }); // never a peek: opening always enforces the device lock
     if (x.state === "not_found") return { state: "not_found" };
     const f: any = x.f;
-    if (x.state !== "ok") { await log(f.owner_id, f.id, p.id, "access_denied", x.state); return { state: x.state }; }
+    if (x.state !== "ok") {
+      if (x.state === "device_locked") await deviceDenied(f, p); else await log(f.owner_id, f.id, p.id, "access_denied", x.state);
+      return { state: x.state };
+    }
     let wrapped: string | null = f.owner_wrapped_key;
     if (!x.owner) {
       // Atomic, row-locked allowance check + increment (see consume_view in 0001).
@@ -161,7 +208,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
       if (res !== "ok") return { state: res };
       wrapped = x.r.wrapped_key;
     } else await log(f.owner_id, f.id, p.id, "open_attempt", "ok", { owner: true });
-    if (!wrapped) fail(409, "key_unavailable");
+    if (!wrapped && !(f.delivery === "web" && !x.owner)) fail(409, "key_unavailable");
     let trace = "";
     for (let i = 0; i < 4; i++) {
       trace = traceCode();
@@ -180,7 +227,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     }
     return {
       state: "ok", trace_code: trace, wrapped_key: wrapped, download_url: dl!.signedUrl, file_name: f.file_name, mime_type: f.mime_type,
-      size_bytes: f.size_bytes, block_capture: f.block_capture, viewer_email: p.email, share_id: f.share_id, expires_at: f.expires_at,
+      size_bytes: f.size_bytes, block_capture: f.block_capture, delivery: f.delivery, viewer_email: p.email, share_id: f.share_id, expires_at: f.expires_at,
     };
   },
 

@@ -3,6 +3,7 @@ import {Alert, Share, Switch, Text, View} from 'react-native';
 import {supabase} from '../supabase';
 import {Badge, Btn, Card, Chip, Field, QR, Screen, T, useApp} from '../ui';
 import {api, friendly} from '../api';
+import {SX} from '../native';
 import {WEB_HOST} from '../config';
 import {describeEvent, prettySize, prettyType, statusOf} from '../labels';
 
@@ -13,6 +14,7 @@ export default function FileDetail({id}: {id: string}) {
   const [f, setF] = useState<any>(null);
   const [logs, setLogs] = useState<any[]>([]);
   const [limit, setLimit] = useState('');
+  const [webKey, setWebKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -20,6 +22,7 @@ export default function FileDetail({id}: {id: string}) {
     const {data, error} = await supabase.from('secure_files').select('*, file_recipients(email,status,views_used,recipient_id)').eq('id', id).single();
     if (error || !data) return setErr(friendly(error ?? 'not_found'));
     setF(data); setLimit(data.max_views ? String(data.max_views) : '');
+    if (data.delivery === 'web' && data.owner_wrapped_key) SX.exportKey(data.owner_wrapped_key).then(setWebKey).catch(() => {});
     const l = await supabase.from('access_logs').select('id,event,result,created_at').eq('file_id', id).order('created_at', {ascending: false}).limit(20);
     setLogs(l.data ?? []);
   }, [id]);
@@ -37,7 +40,8 @@ export default function FileDetail({id}: {id: string}) {
   if (!f) return <Screen title="File details">{err ? <Text style={{color: p.danger}}>{err}</Text> : <T sub>Loading…</T>}</Screen>;
   const st = statusOf(f);
   const color = st === 'active' ? p.ok : st === 'revoked' ? p.danger : p.warn;
-  const url = `https://${WEB_HOST}/s/${f.share_id}`;
+  const noKey = f.delivery === 'web' && !f.owner_wrapped_key;
+  const url = noKey ? '' : f.delivery === 'web' ? (webKey ? `https://${WEB_HOST}/w/${f.share_id}#k=${webKey}` : '') : `https://${WEB_HOST}/s/${f.share_id}`;
   const extend = (ms: number) => act(() => api('update_share', {
     file_id: f.id, expires_at: ms < 0 ? null : new Date(Math.max(Date.now(), f.expires_at ? +new Date(f.expires_at) : 0) + ms).toISOString(),
   }));
@@ -49,6 +53,7 @@ export default function FileDetail({id}: {id: string}) {
         <T sub size={13} style={{marginTop: 4}}>Share ID {f.share_id}</T>
         <T sub size={13}>Expires: {f.expires_at ? new Date(f.expires_at).toLocaleString() : 'never'}</T>
         <T sub size={13}>Views per person: {f.max_views ?? 'unlimited'}</T>
+        <T sub size={13}>Opens in: {f.delivery === 'web' ? 'a web browser (no app needed)' : 'the SECUREX app only'}</T>
         <View style={{marginTop: 8}}><Badge label={st.toUpperCase()} color={color} /></View>
       </Card>
 
@@ -73,9 +78,9 @@ export default function FileDetail({id}: {id: string}) {
           <Switch value={f.block_capture} onValueChange={v => act(() => api('update_share', {file_id: f.id, block_capture: v}))} />
         </View></Card>
         <T bold style={{marginTop: 20}}>Share link</T>
-        <Card><T selectable>{url}</T></Card>
-        <View style={{alignItems: 'center', marginTop: 12}}><QR value={url} size={170} /></View>
-        <Btn kind="ghost" label="Share link again" onPress={() => Share.share({message: `${profile.first_name} shared a protected file with you on SECUREX: ${url}`})} />
+        <Card><T selectable>{url || (noKey ? 'This share was created on the website. Its link was shown once and is not stored. Create a new share if you need a new link.' : 'Preparing link…')}</T></Card>
+        {url ? <View style={{alignItems: 'center', marginTop: 12}}><QR value={url} size={170} /></View> : null}
+        <Btn kind="ghost" label="Share link again" disabled={!url} onPress={() => Share.share({message: `${profile.first_name} shared a protected file with you on SECUREX: ${url}`})} />
         <Btn kind="danger" label="TAKE BACK (revoke everyone)" busy={busy}
           onPress={() => confirm('Take back access?', 'Everyone loses access right away. This cannot erase what they already saw or copied.', 'Take back', () => api('revoke', {file_id: f.id}))} />
       </>) : null}

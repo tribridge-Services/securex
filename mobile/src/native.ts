@@ -7,8 +7,10 @@ export const cacheDir: string = N.cacheDir;
 export const SX = {
   pickFile: (kind: 'any' | 'image' = 'any'): Promise<Picked | null> => N.pickFile(kind),
   ensureDeviceKey: (): Promise<string> => N.ensureDeviceKey(),
-  encryptAndWrap: (uri: string, out: string, pubs: string[]): Promise<{sha256: string; size: number; wrapped: string[]}> =>
-    N.encryptAndWrap(uri, out, pubs),
+  randomId: (): Promise<string> => N.randomId(),
+  encryptAndWrap: (uri: string, out: string, pubs: string[], withKey = false): Promise<{sha256: string; size: number; wrapped: string[]; key?: string}> =>
+    N.encryptAndWrap(uri, out, pubs, withKey),
+  exportKey: (wrapped: string): Promise<string> => N.exportKey(wrapped),
   decryptWrapped: (inPath: string, wrapped: string, outPath: string): Promise<void> => N.decryptWrapped(inPath, wrapped, outPath),
   rewrap: (wrapped: string, newPub: string): Promise<string> => N.rewrap(wrapped, newPub),
   upload: (path: string, url: string, type: string): Promise<void> => N.upload(path, url, type),

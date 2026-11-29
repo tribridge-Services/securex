@@ -17,7 +17,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Link href="/" className="brand"><Logo size={30} />SECUREX</Link>
           <nav aria-label="Main">
             <Link href="/features">Features</Link><Link href="/how-it-works">How it works</Link><Link href="/security">Security</Link>
-            <Link href="/about">About</Link><Link href="/contact">Contact</Link><Link href="/signin">Sign in</Link><ThemeToggle />
+            <Link href="/about">About</Link><Link href="/protect">Send a file</Link><Link href="/contact">Contact</Link><Link href="/signin">Sign in</Link><ThemeToggle />
           </nav>
         </div></header>
         <main>{children}</main>

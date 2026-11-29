@@ -16,14 +16,16 @@ export function ReceivedList({q = ''}: {q?: string}) {
   return (<>{rows.map(f => {
     const st = f.my_status === 'revoked' ? 'revoked' : statusOf(f);
     const color = st === 'active' ? p.ok : st === 'revoked' ? p.danger : p.warn;
-    return (
-      <Pressable key={f.id} accessibilityRole="button" onPress={() => nav('viewer', {shareId: f.share_id})}>
-        <Card>
-          <T bold>{f.file_name}</T>
-          <T sub size={13}>From {f.sender_first_name ?? 'a SECUREX user'} · {prettyType(f.mime_type)}</T>
-          <View style={{marginTop: 8}}><Badge label={st.toUpperCase()} color={color} /></View>
-        </Card>
-      </Pressable>
+    const body = (
+      <Card>
+        <T bold>{f.file_name}</T>
+        <T sub size={13}>From {f.sender_first_name ?? 'a SECUREX user'} · {prettyType(f.mime_type)}</T>
+        {f.delivery === 'web' ? <T sub size={12} style={{marginTop: 4}}>Browser link: open the link you were sent in your web browser.</T> : null}
+        <View style={{marginTop: 8}}><Badge label={st.toUpperCase()} color={color} /></View>
+      </Card>
+    );
+    return f.delivery === 'web' ? <View key={f.id}>{body}</View> : (
+      <Pressable key={f.id} accessibilityRole="button" onPress={() => nav('viewer', {shareId: f.share_id})}>{body}</Pressable>
     );
   })}</>);
 }

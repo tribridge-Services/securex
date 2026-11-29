@@ -8,7 +8,7 @@ Bare React Native (no Expo) Android app, Next.js website, Supabase backend. The 
 |---|---|
 | `mobile/` | React Native app source and the native Kotlin module (AES-256-GCM, Android Keystore, FLAG_SECURE, PDF/video viewers) |
 | `website/` | Next.js site: home, features, how it works, security, about, contact, privacy, terms, sign in, dashboard, admin, share-link page, App Links file |
-| `supabase/migrations/` | `0001_init.sql` then `0002_complete.sql`: tables, Row Level Security, atomic view counting, revocation, rate limits, storage |
+| `supabase/migrations/` | `0001_init.sql`, `0002_complete.sql`, `0003_web_delivery.sql`, `0004_device_lock.sql`: tables, Row Level Security, atomic view counting, revocation, rate limits, storage, one-device-per-recipient lock |
 | `supabase/functions/api/` | The Edge Function that performs every privileged action |
 | `legal/` | About, Terms, Privacy (one source for the app and the website) |
 | `.github/workflows/securex.yml` | Unpacks this zip, deploys the Edge Function, builds and publishes the APK |
@@ -17,8 +17,11 @@ Bare React Native (no Expo) Android app, Next.js website, Supabase backend. The 
 ## Design decisions and trade-offs
 - **Files stay yours.** Files are encrypted on the phone with AES-256-GCM in 1 MiB chunks (tampering, reordering and truncation fail authentication). Only ciphertext is uploaded, to a private bucket that accepts nothing else.
 - **Keys the server cannot open.** Each phone has an RSA-2048 key pair in the Android Keystore. The file key is sealed to each recipient's phone key, so the server cannot decrypt. Taking back access deletes the sealed key and refuses new downloads.
-- **Why there is no "anyone with the link" mode.** It would require the server to hold the key, which breaks the privacy promise. v1 supports people you list, or only you. Someone without an account gets access after they sign up and you open SECUREX once (the app finishes the key hand-off).
+- **Two delivery modes, chosen per share.**
+  - *Private (app only)*: the strongest. The file key is sealed to each recipient's phone, so the recipient needs the app and an account first. Someone who signs up later gets access after you open SECUREX once (the app finishes the key hand-off).
+  - *Browser link (no install)*: for images and videos. The key is placed in the link after the `#`, which browsers never send to servers, so the server still cannot read the file. The recipient signs in on the website with an emailed code, and the server still refuses anyone who is not listed, has been revoked, or has used up their views. Trade-offs: the key travels in the link you share, a browser cannot block screenshots (the watermark is burned into the image and moves over videos), and PDFs stay app-only.
 - **One phone per account for receiving.** A key belongs to the phone that made it. If a phone is lost or reset, files shared with it must be shared again.
+- **One device per recipient, per file.** The first device a recipient gets past the access check on (right after signing in, when the page or app asks "may I open this?") is remembered for that file. That device can sign in and open the file as many times as the share allows. Signing in as the same person on any other device is refused with "device locked", logged as `access_denied (device locked)`, and the owner is notified (at most once an hour per person). Each device (browser or phone) makes a random ID and keeps it locally; the server stores only its SHA-256 hash in `file_recipients.device_hash`, set atomically by `bind_device()` so two devices arriving at once cannot both win. The owner is not locked. The app-link landing page (`/s/…`) only peeks and never locks anything. Trade-offs: the lock follows the device, not the person, so clearing browser data, a private window or a new phone looks like a new device and is refused until the sender shares the file again. A request with no device ID is refused (fail closed), so old app builds must be updated.
 - **Leak tracing.** Every viewing session gets a trace code (stored in `file_views`) printed with the viewer's email across the screen. It is evidence, not proof of who held the device, and a camera can defeat it.
 - **Server-side checks.** Expiry, revocation and view limits are enforced in Postgres (`consume_view` takes row locks) and the Edge Function. Clients are read-only under RLS.
 - **Not included in v1, on purpose.** Exporting an encrypted package (useless without a server-released key), resumable uploads (failed uploads are retried 3 times and cleaned up), push notifications (the `notifications` table and `user_devices.push_token` are ready for Firebase), and web decryption (websites cannot hold Keystore keys).
@@ -29,7 +32,7 @@ Bare React Native (no Expo) Android app, Next.js website, Supabase backend. The 
 ### Part A: Supabase
 1. Open **supabase.com** in your browser and sign in. Tap **New project**. Name it `securex`, choose a database password and **save it somewhere**, choose the region closest to you, tap **Create new project**. Wait until it says it is ready.
 2. Tap **SQL Editor** in the left menu, then **New query**. Open `supabase/migrations/0001_init.sql` from this repo, copy everything, paste it in, tap **Run**. You should see "Success".
-3. Tap **New query** again, paste all of `supabase/migrations/0002_complete.sql`, tap **Run**. (It is safe to run twice.)
+3. Tap **New query** again, paste all of `supabase/migrations/0002_complete.sql`, tap **Run**. (It is safe to run twice.) Then do the same with `0003_web_delivery.sql` and then `0004_device_lock.sql`.
 4. Tap **Authentication → Emails** (or **Email Templates**). Open **Confirm signup** and replace the body with `<h2>Your SECUREX code</h2><p>Your code is <b>{{ .Token }}</b></p>`, then save. Do the same for **Magic Link**. New users receive the first one and returning users the second, and both must show the code.
 5. Tap **Authentication → Sign In / Providers → Email**. Make sure Email is on, then set **Email OTP length** to 6 and **Email OTP expiration** to 600 seconds. Save.
 6. Tap **Project Settings → Authentication → SMTP Settings** and turn on **Custom SMTP**. The built-in sender allows only a few emails an hour, so sign-in codes would fail. Free options: Brevo, Resend, or Gmail (host `smtp.gmail.com`, port 465, your Gmail address, and a Gmail **App password**). Save.
@@ -67,9 +70,28 @@ Bare React Native (no Expo) Android app, Next.js website, Supabase backend. The 
 25. Open SECUREX, enter your email, enter the 6-digit code, enter your first and last name. You are in.
 26. Make yourself admin: Supabase → **SQL Editor** → run `update public.profiles set is_admin = true where email = 'YOUR_EMAIL';` then open `https://YOUR_HOST/admin` and sign in.
 
+## Access rules and hardening
+- A link alone opens nothing. The server checks the exact, OTP-verified email that signed in against the list you gave. Anyone else sees "Access denied", the attempt is logged, and you get a notification (at most one per person per hour).
+- Browser links always expire within 30 days. Receivers on the website get a session that lives only in that tab.
+- Each recipient can use a file on one device only: the first one they open it on. Any other device is denied.
+- Files are view-only: no edit, save or export. They are shown flattened (canvas or rendered pages) with a watermark burned into images, and any change to the encrypted file fails authentication.
+- The website sends a strict Content-Security-Policy, no-store caching and no-index headers on share pages.
+- Senders and receivers can use either the Android app or the website. Sending PDFs and screenshot blocking need the app.
+
+## Updating an existing deployment (new zip)
+1. GitHub repo → **Add file → Upload files** → upload the new `securex.zip` to the repo root → **Commit changes**.
+2. **Actions → Unzip SECUREX → Run workflow**. Render redeploys the website by itself.
+3. Supabase → **SQL Editor** → run `0003_web_delivery.sql` (if you have not already) and then `0004_device_lock.sql`. **Run `0004` before step 4**: the new function needs it, and without it every recipient opening a file gets an error.
+4. **Actions → SECUREX → Run workflow** → `deploy-functions`.
+5. **Actions → SECUREX → Run workflow** → `build-apk`, then install the new APK over the old one. (No new SQL is needed beyond `0004`.) Shares that already exist lock to whichever device each recipient uses next.
+
+## Email delivery to other people
+Browser links and sign-ups by other people need Supabase to email codes to any address. Resend's test sender (`onboarding@resend.dev`) only delivers to your own Resend account email, and Supabase then returns a 500. Fix it by verifying a domain you own in Resend and using `no-reply@yourdomain.com` as the sender, or by using Gmail SMTP with an app password.
+
 ## Test checklist (the nine required steps plus extras)
 You can test with one phone: both accounts register the same phone key, so sign out and in as the second user. (In real use every person has their own phone.)
 1. Account A registers. 2. Sign out; account B registers (use a second email). 3. As A, protect a JPG and share it with B's email. 4. Sign in as B. 5. Open the share link, tap Open file: the image shows with a watermark. 6. As A, open My Shared Files and tap TAKE BACK, confirm. 7. As B, open the link again. 8. Expect: "Access to this file has been revoked by its owner."
+Device lock: share a browser link with B, open it in Chrome and sign in as B (works, and keeps working if you close the tab and sign in again). Then open the same link in a different browser or on another device, or in a private window, and sign in as B: expect "Access denied … locked to the first device", an "Access denied (device locked)" line in the file's activity, and a notification for A.
 Also try: a third account opening the link (denied), a one-hour share after it expires, View once (second open is refused), a wrong OTP, airplane mode during upload (clear error, no half-created share), and Settings → Delete account.
 
 ## What the backend processes

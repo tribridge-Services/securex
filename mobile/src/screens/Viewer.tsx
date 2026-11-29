@@ -104,6 +104,7 @@ export default function Viewer({shareId}: {shareId: string}) {
           <T sub size={13}>{info.expires_at ? `Expires ${new Date(info.expires_at).toLocaleString()}` : 'No expiry'}</T>
           <T sub size={13}>{info.block_capture ? 'Screenshots are blocked on supported devices.' : 'Screenshots are not blocked, but captures are detected where supported.'}</T>
           <T sub size={13}>Your email appears on screen as a watermark, and the sender can see that you opened it.</T>
+          {!info.is_owner ? <T sub size={13}>This file is now locked to this phone. Other devices are refused.</T> : null}
         </Card>
         {!info.is_owner && info.max_views === 1 ? <Card><Badge label="VIEW ONCE" color={p.warn} /><T size={13} style={{marginTop: 6}}>Opening uses up your only view.</T></Card> : null}
         <Btn label="Open file" busy={busy} onPress={open} />
