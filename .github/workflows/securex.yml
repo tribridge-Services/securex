@@ -37,6 +37,8 @@ jobs:
         with:
           ref: "${{ github.ref_name }}"
 
+      # Supabase CLI v3: hosted projects are targeted with --remote=<ref> (not --project-ref),
+      # and unattended runs must pass --yes or the deploy fails with HostedMutationConsentRequiredError.
       - uses: supabase/setup-cli@v3
         with:
           version: latest

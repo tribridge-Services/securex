@@ -30,5 +30,9 @@ cp -r mobile/android/res/. "$APP/android/app/src/main/res/"
 python3 scripts/patch_android.py "$APP" "$WEB_HOST"
 
 cd "$APP"
-npm install --save @supabase/supabase-js@2 react-native-url-polyfill@2 react-native-svg@15 qrcode-generator@1.4.4
+# react-native-svg is pinned on purpose. The app is built on React Native 0.76.5, and "react-native-svg@15" means
+# "newest 15.x": 15.13.0 dropped React Native below 0.78 and 15.16.0 dropped below 0.80, and on 0.76 their native
+# specs make the bundling step fail with: Unknown prop type for "opacity": "undefined" (ClipPathNativeComponent.ts).
+# 15.8.0 is the release that shipped with React Native 0.76. Raise this only together with the React Native version above.
+npm install --save @supabase/supabase-js@2 react-native-url-polyfill@2 react-native-svg@15.8.0 qrcode-generator@1.4.4
 cd android && ./gradlew assembleRelease --no-daemon

@@ -99,5 +99,7 @@ See `legal/privacy.md`. In short: email, name, optional photo, encrypted files a
 
 ## Troubleshooting
 - **Build fails** (red step): open the run, open the red step, copy the last 40 lines. Most failures are a missing secret.
+- **APK build fails with `Unknown prop type for "opacity": "undefined"` in `react-native-svg/.../ClipPathNativeComponent.ts`**: `react-native-svg` is too new for React Native 0.76.5 (15.13.0 dropped React Native below 0.78, 15.16.0 below 0.80). `scripts/build-mobile.sh` pins it to `15.8.0`. If you ever see this again, check that the pin is still in that file, and raise the pin only together with the React Native version.
+- **`deploy-functions` fails with `HostedMutationConsentRequiredError`, or an unknown `--project-ref` flag**: Supabase CLI v3 needs `--yes` in unattended runs and `--remote=<project ref>` instead of `--project-ref`. The workflow in `.github/workflows/securex.yml` already does both and uses `supabase/setup-cli@v3`. A workflow file you pasted into GitHub earlier is not replaced by the zip, so copy the `functions` job from this zip's file if your repo still has the old one.
 - **No code email**: set up custom SMTP (step 6) and check both email templates contain `{{ .Token }}`.
 - **Link opens the browser, not the app**: the `ANDROID_SHA256` value is missing or wrong (step 23). The page's **Open in SECUREX** button still works.
