@@ -28,7 +28,7 @@ header.top .wrap{display:flex;align-items:center;justify-content:space-between;g
 .sx-group{margin:0;padding:4px 10px;font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--sub)}
 .sx-panel-foot{display:grid;gap:18px;padding:16px 20px calc(16px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex-shrink:0}
 .sx-panel-foot .btn{text-align:center}.sx-panel-foot .eyebrow{margin-bottom:8px}
-.sx-acct{display:grid;grid-template-columns:1fr 1fr;gap:10px}.sx-acct .btn{padding:12px 8px}
+.sx-acct{display:grid;grid-template-columns:1fr 1fr;gap:10px}.sx-acct .btn{padding:12px 8px;white-space:nowrap}
 .sx-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--bg)}
 .sx-seg button{border:0;border-radius:10px;padding:9px 0;font:inherit;font-size:13px;font-weight:600;color:var(--sub);background:transparent;cursor:pointer}
 .sx-seg button[aria-pressed=true]{background:var(--blue);color:#fff}

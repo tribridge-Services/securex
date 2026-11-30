@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { api, supabase } from '@/lib/supabase';
+import ReceivedList from '@/components/ReceivedList';
 
 const EV: Record<string, string> = { file_protected: 'File protected', file_shared: 'File shared', recipient_authenticated: 'Recipient authenticated', open_attempt: 'File opened', access_denied: 'Access denied', access_revoked: 'Access revoked', allowance_exhausted: 'Viewing allowance exhausted', screenshot_detected: 'Screenshot detected', permissions_updated: 'Permissions updated', share_deleted: 'Share deleted' };
 
@@ -66,6 +67,8 @@ export default function Dashboard() {
             <td>{f.file_recipients.reduce((n: number, x: any) => n + x.views_used, 0)}</td><td><span className="badge" style={{ color: c, borderColor: c }}>{s.toUpperCase()}</span></td>
             <td><div className="row" style={{ margin: 0 }}>{s !== 'revoked' ? <button className="btn ghost small" disabled={busy === f.id} onClick={() => extend(f)}>+7 days</button> : null}{s === 'active' ? <button className="btn danger small" disabled={busy === f.id} onClick={() => takeBack(f)}>Take back</button> : null}<button className="btn ghost small" disabled={busy === f.id} onClick={() => removeShare(f)}>Delete</button></div></td></tr>;
         })}</tbody></table></div>
+      <h2 style={{ marginTop: 32 }}>Received files</h2>
+      <ReceivedList limit={3} />
       <h2 style={{ marginTop: 32 }}>Recent activity</h2>
       <div className="card">{logs.length === 0 ? <p className="sub">Nothing yet.</p> : logs.map(l => <p key={l.id}>{EV[l.event] ?? l.event}{l.result && l.result !== 'ok' ? ` (${l.result})` : ''} <span className="sub">· {new Date(l.created_at).toLocaleString()}</span></p>)}</div>
       <h2 style={{ marginTop: 32 }}>Account</h2>

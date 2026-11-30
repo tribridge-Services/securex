@@ -119,10 +119,13 @@ export default function SiteHeader() {
 
         <div className="sx-panel-foot">
           {signedIn ? (
-            <div className="sx-acct">
-              <Link href="/dashboard" className="btn" onClick={close}>Dashboard</Link>
-              <button type="button" className="btn ghost" onClick={signOut} disabled={leaving}>{leaving ? 'Signing out…' : 'Sign out'}</button>
-            </div>
+            <>
+              <div className="sx-acct">
+                <Link href="/dashboard" className="btn" onClick={close}>Dashboard</Link>
+                <Link href="/received" className="btn" onClick={close}>Received files</Link>
+              </div>
+              <button type="button" className="btn ghost small" onClick={signOut} disabled={leaving}>{leaving ? 'Signing out…' : 'Sign out'}</button>
+            </>
           ) : (
             <Link href="/signin" className="btn" onClick={close}>Sign in</Link>
           )}
