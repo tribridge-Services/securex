@@ -20,6 +20,7 @@ Bare React Native (no Expo) Android app, Next.js website, Supabase backend. The 
 - **Two delivery modes, chosen per share.**
   - *Private (app only)*: the strongest. The file key is sealed to each recipient's phone, so the recipient needs the app and an account first. Someone who signs up later gets access after you open SECUREX once (the app finishes the key hand-off).
   - *Browser link (no install)*: for images and videos. The key is placed in the link after the `#`, which browsers never send to servers, so the server still cannot read the file. The recipient signs in on the website with an emailed code, and the server still refuses anyone who is not listed, has been revoked, or has used up their views. Trade-offs: the key travels in the link you share, a browser cannot block screenshots (the watermark is burned into the image and moves over videos), and PDFs stay app-only.
+  - *Open from Received files (optional, off until you turn it on)*: a browser link normally works only with its full link, because the key lives in the part after the `#`. If you set `WEB_KEY_SECRET` (see "Opening received files in the browser" below), the sender's client may also hand the key to the server, which seals it (AES-256-GCM, bound to that file) in `file_web_keys` and gives it back only to a signed-in, listed, device-locked recipient. That lets a recipient open the file from **Received files** without the link. Trade-off: while a sealed key exists, SECUREX (anyone holding the secret and the database) could decrypt that one file, so it is a per-share choice (a checkbox on the website, shown only when escrow is on) and never applies to private app-only shares.
 - **One phone per account for receiving.** A key belongs to the phone that made it. If a phone is lost or reset, files shared with it must be shared again.
 - **One device per recipient, per file.** The first device a recipient gets past the access check on (right after signing in, when the page or app asks "may I open this?") is remembered for that file. That device can sign in and open the file as many times as the share allows. Signing in as the same person on any other device is refused with "device locked", logged as `access_denied (device locked)`, and the owner is notified (at most once an hour per person). Each device (browser or phone) makes a random ID and keeps it locally; the server stores only its SHA-256 hash in `file_recipients.device_hash`, set atomically by `bind_device()` so two devices arriving at once cannot both win. The owner is not locked. The app-link landing page (`/s/…`) only peeks and never locks anything. Trade-offs: the lock follows the device, not the person, so clearing browser data, a private window or a new phone looks like a new device and is refused until the sender shares the file again. A request with no device ID is refused (fail closed), so old app builds must be updated.
 - **Leak tracing.** Every viewing session gets a trace code (stored in `file_views`) printed with the viewer's email across the screen. It is evidence, not proof of who held the device, and a camera can defeat it.
@@ -81,9 +82,25 @@ Bare React Native (no Expo) Android app, Next.js website, Supabase backend. The 
 ## Updating an existing deployment (new zip)
 1. GitHub repo → **Add file → Upload files** → upload the new `securex.zip` to the repo root → **Commit changes**.
 2. **Actions → Unzip SECUREX → Run workflow**. Render redeploys the website by itself.
-3. Supabase → **SQL Editor** → run `0003_web_delivery.sql` (if you have not already) and then `0004_device_lock.sql`. **Run `0004` before step 4**: the new function needs it, and without it every recipient opening a file gets an error.
+3. Supabase → **SQL Editor** → run `0003_web_delivery.sql` (if you have not already) and then `0004_device_lock.sql`. **Run `0004` before step 4**: the new function needs it, and without it every recipient opening a file gets an error. Also run `0005_web_key_escrow.sql` (safe to run even if you never turn the optional feature on).
 4. **Actions → SECUREX → Run workflow** → `deploy-functions`.
 5. **Actions → SECUREX → Run workflow** → `build-apk`, then install the new APK over the old one. (No new SQL is needed beyond `0004`.) Shares that already exist lock to whichever device each recipient uses next.
+
+## Opening received files in the browser
+The home page and share links ask people to sign in with their email; **Received files** lists everything shared with the address they signed in with.
+- **Private (app-only) files** can only be opened in the Android app. Their key is sealed to the recipient's phone, so no website can open them.
+- **Browser files** open from the full link, or, once you turn on the optional sealed key below, straight from **Received files**.
+- The watermark is not optional. The viewer burns the viewer's email and a trace code into image pixels, overlays a moving watermark on images and videos, and closes the file if that overlay is removed, hidden, faded, shrunk or edited (dev tools, extensions, user stylesheets). That stops casual removal. It cannot stop someone who rewrites the page's own code or photographs the screen, which is why everything is also traced back to a session.
+
+To turn on opening from Received files:
+1. Supabase → **SQL Editor** → run `0005_web_key_escrow.sql`.
+2. Make a long random secret (40+ characters, any mix of letters and numbers; a password manager's generator is fine). Keep a copy. **Do not change it later**: sealed keys made with an old secret stop opening (those files go back to link-only).
+3. Add it as `WEB_KEY_SECRET`, either as a GitHub repository secret (**Settings → Secrets and variables → Actions → New repository secret**; the next `deploy-functions` run sets it in Supabase), or directly in Supabase (**Project Settings → Edge Functions → Secrets**).
+4. **Actions → SECUREX → Run workflow** → `deploy-functions`.
+5. Make **new** browser shares: on the website (**Send a file**, keep "Let them open it from their Received files too" ticked) or in the app with **Open in a browser** on (needs a rebuilt APK, `build-apk`). Existing shares stay link-only.
+Leave the secret unset and nothing changes: no key ever reaches the server and the website shows no such option.
+
+If you enable it, your privacy policy should say so. Suggested wording for `legal/privacy.md` (not applied for you): "For browser-delivered files, if the sender allows it, we keep the file's decryption key in sealed form so the listed recipients can open the file from their account. The key is removed when the sender takes the share back or deletes it. Private files shared to the Android app are never opened by us."
 
 ## Email delivery to other people
 Browser links and sign-ups by other people need Supabase to email codes to any address. Resend's test sender (`onboarding@resend.dev`) only delivers to your own Resend account email, and Supabase then returns a 500. Fix it by verifying a domain you own in Resend and using `no-reply@yourdomain.com` as the sender, or by using Gmail SMTP with an app password.
@@ -95,7 +112,7 @@ Device lock: share a browser link with B, open it in Chrome and sign in as B (wo
 Also try: a third account opening the link (denied), a one-hour share after it expires, View once (second open is refused), a wrong OTP, airplane mode during upload (clear error, no half-created share), and Settings → Delete account.
 
 ## What the backend processes
-See `legal/privacy.md`. In short: email, name, optional photo, encrypted files and their metadata, recipient emails, device public keys and labels, access records and trace codes. Never plaintext files or keys.
+See `legal/privacy.md`. In short: email, name, optional photo, encrypted files and their metadata, recipient emails, device public keys and labels, access records and trace codes. Never plaintext files. Keys are never stored readable: private (app) shares hold only keys sealed to the recipients' phones, and a browser share holds a key only if the sender allowed it and you turned on the optional `WEB_KEY_SECRET` (it is sealed with that secret, which lives only in the function settings).
 
 ## Troubleshooting
 - **Build fails** (red step): open the run, open the red step, copy the last 40 lines. Most failures are a missing secret.

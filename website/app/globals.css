@@ -70,3 +70,15 @@ footer{border-top:1px solid var(--line);padding:32px 0;color:var(--sub);font-siz
 .wm{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .wm div{position:absolute;transform:rotate(-22deg);color:rgba(255,255,255,.42);font-size:11px;font-weight:700;white-space:pre-line;text-align:left;text-shadow:0 0 3px rgba(0,0,0,.75);transition:left 1.2s,top 1.2s}
 @media print{body *{display:none!important}}
+
+/* Entry pages (home, share link): signing in is the centre of the page. The Android promo lives in the slim banner and at the bottom. */
+.sx-appbar{background:var(--bg2);border-bottom:1px solid var(--line);font-size:13px}
+.sx-appbar .wrap{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:38px}
+.sx-appbar-s{color:var(--sub)}.sx-appbar-l{display:flex;align-items:center;gap:14px;flex-shrink:0}
+.sx-appbar-x{border:0;background:transparent;color:var(--sub);font-size:20px;line-height:1;width:32px;height:32px;border-radius:8px;cursor:pointer;margin-right:-8px}.sx-appbar-x:hover{color:var(--text)}
+.sx-access{max-width:460px;margin:0 auto;padding:48px 0 40px;text-align:center}
+.sx-access h1{font-size:clamp(28px,6vw,38px)}.sx-access .logo{display:block;margin:0 auto 6px}
+.sx-access .apk-note{margin-top:28px;padding-top:16px;border-top:1px solid var(--line);font-size:13px;color:var(--sub)}
+.sx-access .notice{text-align:left}
+.sx-appbar-short{display:none}.sx-appbar-t{white-space:nowrap}
+@media(max-width:480px){.sx-appbar-s,.sx-appbar-full{display:none}.sx-appbar-short{display:inline}}

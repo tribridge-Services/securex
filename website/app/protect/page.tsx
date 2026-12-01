@@ -22,12 +22,17 @@ export default function Protect() {
   const [err, setErr] = useState('');
   const [link, setLink] = useState('');
   const [copied, setCopied] = useState(false);
+  const [escrow, setEscrow] = useState(false); // the server can let recipients open this from Received files
+  const [allow, setAllow] = useState(true);
+  const [sentEscrow, setSentEscrow] = useState(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setAuthed(!!data.session));
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setAuthed(!!s));
     return () => sub.subscription.unsubscribe();
   }, []);
+
+  useEffect(() => { if (authed) api<{ web_escrow?: boolean }>('config').then(c => setEscrow(!!c.web_escrow)).catch(() => {}); }, [authed]);
 
   async function pick(f: File | undefined) {
     setErr(''); setFile(null); setPreview('');
@@ -57,12 +62,14 @@ export default function Protect() {
         max_views: rule === 'once' ? 1 : rule === 'limited' ? Math.max(1, parseInt(limit, 10) || 1) : null,
         expires_at: new Date(Date.now() + EXPIRY[ex][1]).toISOString(), block_capture: true,
         recipients: list.map(x => ({ email: x })),
+        ...(escrow && allow ? { web_key: bytesToB64u(key) } : {}),
       });
       fileId = created.file_id;
       setStep('Uploading the encrypted file…');
       const up = await supabase.storage.from('protected-files').uploadToSignedUrl(created.upload_path, created.upload_token, blob, { contentType: 'application/octet-stream' });
       if (up.error) throw new Error('upload_failed');
       await api('finalize_share', { file_id: fileId, sha256: await sha256Hex(blob) });
+      setSentEscrow(escrow && allow);
       setLink(`${location.origin}/w/${created.share_id}#k=${bytesToB64u(key)}`);
     } catch (e: any) {
       if (fileId) { try { await api('delete_share', { file_id: fileId }); } catch {} }
@@ -84,7 +91,9 @@ export default function Protect() {
           {typeof navigator !== 'undefined' && 'share' in navigator ? <button className="btn ghost" onClick={() => navigator.share({ text: 'A protected file for you on SECUREX', url: link }).catch(() => {})}>Share…</button> : null}
         </div>
         <div style={{ textAlign: 'center', margin: '12px 0' }}><QR value={link} size={180} /></div>
-        <p className="notice warn"><b>Copy it now.</b> The decryption key is in the part after the # and is not stored on our servers, so we cannot show this link again. Send the whole link.</p>
+        {sentEscrow
+          ? <p className="notice warn"><b>Copy it now.</b> We cannot show this link again. The people you listed can also open the file from <b>Received files</b> after they sign in, without the link.</p>
+          : <p className="notice warn"><b>Copy it now.</b> The decryption key is in the part after the # and is not stored on our servers, so we cannot show this link again. Send the whole link.</p>}
         <p className="sub">Only the email addresses you listed can open it. Anyone else sees “Access denied”. Manage or take back access in your <a href="/dashboard">dashboard</a>.</p>
       </div>
     </section></div>
@@ -106,6 +115,15 @@ export default function Protect() {
         {rule === 'limited' ? <input type="text" inputMode="numeric" value={limit} onChange={e => setLimit(e.target.value)} aria-label="Views per person" /> : null}
         <label htmlFor="x" style={{ display: 'block', marginTop: 14 }}>Expires after</label>
         <select id="x" value={ex} onChange={e => setEx(Number(e.target.value))}>{EXPIRY.map(([l], i) => <option key={l} value={i}>{l}</option>)}</select>
+        {escrow ? <>
+          <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', marginTop: 14, cursor: 'pointer' }}>
+            <input type="checkbox" checked={allow} onChange={e => setAllow(e.target.checked)} style={{ width: 20, height: 20, margin: '2px 0 0', flexShrink: 0 }} />
+            <span>Let them open it from their <b>Received files</b> too</span>
+          </label>
+          <p className="sub" style={{ fontSize: 13 }}>{allow
+            ? 'SECUREX keeps a sealed copy of the key for this, and hands it only to the people you listed. Turn this off and only the full link can open the file; not even SECUREX can.'
+            : 'Link-only: only the full link (with the key after the #) opens this file. Not even SECUREX can open it.'}</p>
+        </> : null}
         <p className="sub" style={{ fontSize: 13 }}>Always on: end-to-end encryption, a watermark with the viewer’s email and a trace code, view-only display. Links expire within 30 days.</p>
         {step ? <p className="sub">{step}</p> : null}
         {err ? <p className="err">{err}</p> : null}

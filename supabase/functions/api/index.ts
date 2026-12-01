@@ -1,9 +1,13 @@
 // SECUREX API: one Edge Function, many actions. Runs with service_role, so every action re-checks the caller.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { deviceHash } from "./device.ts";
+import { escrowOn, sealWebKey, unsealWebKey, WEB_KEY_RE } from "./webkey.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const BUCKET = "protected-files";
+// Optional: lets a recipient open a browser-delivered file from "Received files" without the link. Off unless this secret is set.
+const WEB_SECRET = Deno.env.get("WEB_KEY_SECRET") ?? "";
+const ESCROW = escrowOn(WEB_SECRET);
 const MIMES = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime", "application/pdf"];
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -60,14 +64,32 @@ async function deviceGate(fileId: string, viewerId: string, rawDeviceId: unknown
   return data === "bound" || data === "ok" ? "ok" : data === "device_locked" ? "device_locked" : "not_authorized";
 }
 
+// A share is addressed to an email, and the account is linked to it when the row is created or at sign-up. If that link
+// is missing (the row was made before the account existed, or the account was recreated), attach it now. The caller's
+// email is the verified one from `who()`, and the match is exact (never LIKE: "_" is a wildcard there).
+async function claimByEmail(p: any, fileId?: string) {
+  let q = admin.from("file_recipients").update({ recipient_id: p.id }).eq("email", p.email).is("recipient_id", null);
+  if (fileId) q = q.eq("file_id", fileId);
+  const { error } = await q;
+  if (error) console.error("claimByEmail failed", error.message);
+}
+// The sealed browser key exists only when escrow is on, the file is browser-delivered and the sender stored one.
+async function webKeyOf(f: any): Promise<string | null> {
+  if (!ESCROW || f.delivery !== "web") return null;
+  const { data } = await admin.from("file_web_keys").select("sealed").eq("file_id", f.id).maybeSingle(); // missing table (0005 not run) = no key
+  return data?.sealed ?? null;
+}
+
 // Decides whether the caller may open a share, WITHOUT consuming a view. Unless it is a landing-page `peek`
 // (which never hands out a file or locks a device), it also applies the one-device rule above.
 // The owner is not device-locked.
 async function access(p: any, shareId: string, via: { device?: unknown; peek?: boolean }) {
   const { data: f } = await admin.from("secure_files").select("*").eq("share_id", clean(shareId, 40)).maybeSingle();
   if (!f || f.upload_state !== "ready") return { state: "not_found", f: null, r: null, owner: false };
-  const { data: r } = await admin.from("file_recipients").select("*").eq("file_id", f.id).eq("recipient_id", p.id).maybeSingle();
   const owner = f.owner_id === p.id;
+  const find = () => admin.from("file_recipients").select("*").eq("file_id", f.id).eq("recipient_id", p.id).maybeSingle();
+  let { data: r } = await find();
+  if (!r && !owner) { await claimByEmail(p, f.id); ({ data: r } = await find()); }
   let state = "ok";
   if (!owner && (!r || r.email !== p.email)) state = "not_authorized"; // must be the exact listed, verified email
   else if (f.status !== "active" || r?.status === "revoked") state = "revoked";
@@ -87,7 +109,7 @@ const senderOf = async (id: string) => (await admin.from("profiles").select("fir
 
 const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
   async config() {
-    return { max_file_mb: Math.min(50, Number(await cfg("max_file_mb")) || 50) };
+    return { max_file_mb: Math.min(50, Number(await cfg("max_file_mb")) || 50), web_escrow: ESCROW };
   },
 
   async lookup_recipient(p, a) {
@@ -129,6 +151,13 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     if (error || !f) fail(500, "create_failed");
     const path = `${p.id}/${f!.id}.sxe`;
     await admin.from("secure_files").update({ storage_path: path }).eq("id", f!.id);
+    // Escrow is the sender's choice per share (the client only sends `web_key` when they allow it) and needs WEB_KEY_SECRET.
+    if (delivery === "web" && ESCROW && WEB_KEY_RE.test(String(a.web_key ?? ""))) {
+      try {
+        const { error: ke } = await admin.from("file_web_keys").insert({ file_id: f!.id, sealed: await sealWebKey(WEB_SECRET, f!.id, String(a.web_key)) });
+        if (ke) console.error("web key not stored (is migration 0005 applied?)", ke.message);
+      } catch (e) { console.error("web key seal failed", e); }
+    }
     for (const e of emails) {
       const wk = clean((a.recipients ?? []).find((r: any) => clean(r.email, 254).toLowerCase() === e)?.wrapped_key, 2000) || null;
       const { data: prof } = await admin.from("profiles").select("id").eq("email", e).maybeSingle();
@@ -157,13 +186,32 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
   },
 
   async list_received(p) {
-    const { data } = await admin.from("file_recipients")
-      .select("status,views_used,secure_files!inner(id,share_id,file_name,mime_type,size_bytes,status,expires_at,max_views,owner_id,upload_state,delivery)")
-      .eq("recipient_id", p.id);
-    const rows = (data ?? []).filter((r: any) => r.secure_files.upload_state === "ready");
-    const ids = [...new Set(rows.map((r: any) => r.secure_files.owner_id))];
-    const { data: owners } = ids.length ? await admin.from("profiles").select("id,first_name").in("id", ids) : { data: [] };
-    return { items: rows.map((r: any) => ({ ...r.secure_files, my_status: r.status, views_used: r.views_used, sender_first_name: owners?.find((o: any) => o.id === r.secure_files.owner_id)?.first_name })) };
+    await claimByEmail(p); // anything addressed to this verified email that is not linked to the account yet
+    // Two plain queries instead of one embedded select: a database error must show up as an error, never as "no files yet".
+    const { data: rs, error } = await admin.from("file_recipients").select("file_id,status,views_used").eq("recipient_id", p.id);
+    if (error) { console.error("list_received failed", error.message); fail(500, "list_failed"); }
+    const ids = (rs ?? []).map((r: any) => r.file_id);
+    const { data: files, error: fe } = ids.length
+      ? await admin.from("secure_files").select("id,share_id,file_name,mime_type,size_bytes,status,expires_at,max_views,owner_id,upload_state,delivery,created_at").in("id", ids)
+      : { data: [], error: null };
+    if (fe) { console.error("list_received files failed", fe.message); fail(500, "list_failed"); }
+    const byId = new Map((files ?? []).map((f: any) => [f.id, f]));
+    const mine = (rs ?? []).filter((r: any) => byId.has(r.file_id) && byId.get(r.file_id).status !== "deleted");
+    const ready = mine.filter((r: any) => byId.get(r.file_id).upload_state === "ready");
+    // Shares addressed to this account whose upload never finished (the sender lost connection, closed the app...). Recent ones only.
+    const since = Date.now() - 14 * 864e5;
+    const hidden = mine.filter((r: any) => byId.get(r.file_id).upload_state !== "ready" && +new Date(byId.get(r.file_id).created_at) > since).length;
+    const owners = [...new Set(ready.map((r: any) => byId.get(r.file_id).owner_id))];
+    const { data: profs } = owners.length ? await admin.from("profiles").select("id,first_name").in("id", owners) : { data: [] };
+    const webIds = ESCROW ? ready.filter((r: any) => byId.get(r.file_id).delivery === "web").map((r: any) => r.file_id) : [];
+    const { data: wk } = webIds.length ? await admin.from("file_web_keys").select("file_id").in("file_id", webIds) : { data: [] };
+    const sealed = new Set((wk ?? []).map((k: any) => k.file_id));
+    const items = ready.map((r: any) => {
+      const f = byId.get(r.file_id);
+      const { created_at: _c, ...pub } = f;
+      return { ...pub, my_status: r.status, views_used: r.views_used, web_ready: sealed.has(f.id), sender_first_name: (profs ?? []).find((o: any) => o.id === f.owner_id)?.first_name };
+    });
+    return { items, hidden };
   },
 
   async share_info(p, a) {
@@ -184,11 +232,13 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     const s = await senderOf(f.owner_id);
     if (x.state === "ok") await log(f.owner_id, f.id, p.id, "recipient_authenticated", "ok");
     else await log(f.owner_id, f.id, p.id, "access_denied", x.state);
-    if (peek) return { state: x.state, sender_first_name: s?.first_name };
+    // `web_ready`: the browser can open this without the key in the link (escrow on and the sender allowed it).
+    const web_ready = !!(await webKeyOf(f));
+    if (peek) return { state: x.state, sender_first_name: s?.first_name, delivery: f.delivery, web_ready }; // no file details on a peek
     return {
       state: x.state, sender_first_name: s?.first_name, sender_email: s?.email, file_name: f.file_name, mime_type: f.mime_type,
       size_bytes: f.size_bytes, max_views: f.max_views, views_used: x.r?.views_used ?? 0, expires_at: f.expires_at,
-      block_capture: f.block_capture, is_owner: x.owner, delivery: f.delivery,
+      block_capture: f.block_capture, is_owner: x.owner, delivery: f.delivery, web_ready,
     };
   },
 
@@ -201,6 +251,14 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
       if (x.state === "device_locked") await deviceDenied(f, p); else await log(f.owner_id, f.id, p.id, "access_denied", x.state);
       return { state: x.state };
     }
+    // Browser files: the key comes from the link (the client says so with have_key) or from the sealed copy, if any.
+    // Check this BEFORE a view is used, so a file that cannot be decrypted never costs the recipient a view.
+    let webKey: string | null = null;
+    if (f.delivery === "web") {
+      const sealed = await webKeyOf(f);
+      if (sealed) webKey = await unsealWebKey(WEB_SECRET, f.id, sealed);
+      if (!webKey && a.have_key === false) return { state: "key_unavailable" }; // older pages omit have_key and keep working
+    }
     let wrapped: string | null = f.owner_wrapped_key;
     if (!x.owner) {
       // Atomic, row-locked allowance check + increment (see consume_view in 0001).
@@ -208,7 +266,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
       if (res !== "ok") return { state: res };
       wrapped = x.r.wrapped_key;
     } else await log(f.owner_id, f.id, p.id, "open_attempt", "ok", { owner: true });
-    if (!wrapped && !(f.delivery === "web" && !x.owner)) fail(409, "key_unavailable");
+    if (!wrapped && f.delivery !== "web") fail(409, "key_unavailable");
     let trace = "";
     for (let i = 0; i < 4; i++) {
       trace = traceCode();
@@ -226,7 +284,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
       }
     }
     return {
-      state: "ok", trace_code: trace, wrapped_key: wrapped, download_url: dl!.signedUrl, file_name: f.file_name, mime_type: f.mime_type,
+      state: "ok", trace_code: trace, wrapped_key: wrapped, web_key: webKey, download_url: dl!.signedUrl, file_name: f.file_name, mime_type: f.mime_type,
       size_bytes: f.size_bytes, block_capture: f.block_capture, delivery: f.delivery, viewer_email: p.email, share_id: f.share_id, expires_at: f.expires_at,
     };
   },
@@ -262,6 +320,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     const rid = a.recipient_id ? clean(a.recipient_id, 40) : null;
     const { data, error } = await admin.rpc("revoke_share", { p_file: f.id, p_owner: p.id, p_recipient: rid, p_reason: clean(a.reason, 200) || null });
     if (error) fail(403, "not_owner");
+    if (!rid) await admin.from("file_web_keys").delete().eq("file_id", f.id); // taking back the whole share also drops any sealed browser key
     const { data: rs } = await admin.from("file_recipients").select("recipient_id").eq("file_id", f.id);
     for (const r of rs ?? []) if (r.recipient_id && (!rid || rid === r.recipient_id)) await notify(r.recipient_id, "revoked", `Access to ${f.file_name} has been revoked by its owner.`, f.id);
     return { revoked: data };

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import type { Metadata } from 'next';
 import SiteHeader from '@/components/SiteHeader';
 import CookieNotice from '@/components/CookieNotice';
+import AppBanner from '@/components/AppBanner';
 
 export const metadata: Metadata = {
   title: 'SECUREX — Your Files. Your Control.',
@@ -14,6 +15,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <SiteHeader />
+        <AppBanner />
         <main>{children}</main>
         <footer><div className="wrap">
           <span>SECUREX · Your Files. Your Control.<br />Created and founded by Ashraf Abdalla.</span>

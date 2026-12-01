@@ -7,7 +7,7 @@ import { api } from '@/lib/supabase';
 type Item = {
   id: string; share_id: string; file_name: string; mime_type: string; size_bytes: number;
   status: string; expires_at: string | null; max_views: number | null; views_used: number;
-  delivery: 'app' | 'web'; my_status: string; sender_first_name?: string | null;
+  delivery: 'app' | 'web'; my_status: string; sender_first_name?: string | null; web_ready?: boolean;
 };
 type State = 'active' | 'pending' | 'used up' | 'expired' | 'revoked';
 
@@ -26,6 +26,7 @@ const ERR: Record<string, string> = {
   email_unverified: 'Verify your email address to see files shared with you.',
   account_suspended: 'This account has been suspended.',
   rate_limited: 'Too many requests. Wait a minute and try again.',
+  list_failed: 'The server could not load your files just now. Try again in a moment.',
 };
 const RANK: Record<State, number> = { active: 0, pending: 1, 'used up': 2, expired: 3, revoked: 4 };
 const COLOR: Record<State, string> = { active: 'var(--ok)', pending: 'var(--warn)', 'used up': 'var(--warn)', expired: 'var(--warn)', revoked: 'var(--danger)' };
@@ -46,14 +47,15 @@ const viewsText = (f: Item) =>
 /** `limit` shows only the first N (dashboard preview) plus a link to the full page. `q` filters by file name. */
 export default function ReceivedList({ q = '', limit }: { q?: string; limit?: number }) {
   const [items, setItems] = useState<Item[] | null>(null);
+  const [hidden, setHidden] = useState(0);
   const [err, setErr] = useState('');
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let live = true;
     setErr('');
-    api<{ items: Item[] }>('list_received')
-      .then(r => { if (live) setItems((r.items ?? []).filter(f => f.status !== 'deleted')); })
+    api<{ items: Item[]; hidden?: number }>('list_received')
+      .then(r => { if (live) { setItems((r.items ?? []).filter(f => f.status !== 'deleted')); setHidden(r.hidden ?? 0); } })
       .catch(e => { if (live) setErr(e?.message in ERR ? e.message : 'network'); });
     return () => { live = false; };
   }, [tick]);
@@ -68,11 +70,16 @@ export default function ReceivedList({ q = '', limit }: { q?: string; limit?: nu
     </div>
   );
   if (!items) return <p className="sub">Loading…</p>;
+  // Shares addressed to this account whose upload never finished: say so, instead of pretending nothing was sent.
+  const unfinished = hidden ? <p className="notice warn">{hidden === 1 ? '1 file addressed to you is' : `${hidden} files addressed to you are`} not ready yet: the sender’s upload did not finish. Ask them to send {hidden === 1 ? 'it' : 'them'} again.</p> : null;
   if (!items.length) return (
-    <div className="card">
-      <p>No files have been shared with you yet.</p>
-      <p className="sub">When someone shares a protected file with your email address, it will appear here.</p>
-    </div>
+    <>
+      {unfinished}
+      <div className="card">
+        <p>No files have been shared with you yet.</p>
+        <p className="sub">A file appears here when it is shared with the exact email address you are signed in with. Not seeing one? Check that the sender used that address.</p>
+      </div>
+    </>
   );
 
   const needle = q.trim().toLowerCase();
@@ -85,6 +92,7 @@ export default function ReceivedList({ q = '', limit }: { q?: string; limit?: nu
 
   return (
     <>
+      {unfinished}
       <div style={{ display: 'grid', gap: 12 }}>
         {shown.map(({ f, s }) => (
           <div className="card" key={f.id}>
@@ -97,10 +105,12 @@ export default function ReceivedList({ q = '', limit }: { q?: string; limit?: nu
             {NOTE[s] ? <p className="sub" style={{ fontSize: 13 }}>{NOTE[s]}</p> : null}
             {s === 'active' ? (
               f.delivery === 'web'
-                // The key lives only in the link the sender sent (after the #), never on our servers, so a list cannot open it.
-                ? <p className="sub" style={{ fontSize: 13 }}>Browser link: open the full link you were sent in your web browser (it includes the key after the # sign).</p>
+                // Opens here when the sender allowed it (the server holds a sealed key). Otherwise the key exists only in the link (after the #).
+                ? f.web_ready
+                  ? <div className="row"><Link className="btn small" href={`/w/${f.share_id}`}>Open in browser</Link><span className="sub" style={{ fontSize: 13 }}>Shown with your email as a watermark.</span></div>
+                  : <p className="sub" style={{ fontSize: 13 }}>Link-only file: open the full link you were sent in your web browser (it includes the key after the # sign).</p>
                 // /s/ is the landing page: it only peeks, so just listing or visiting it never locks the share to a device.
-                : <div className="row"><Link className="btn small" href={`/s/${f.share_id}`}>Open in SECUREX</Link></div>
+                : <div className="row"><Link className="btn small" href={`/s/${f.share_id}`}>Open in SECUREX</Link><span className="sub" style={{ fontSize: 13 }}>Private file: opens in the Android app.</span></div>
             ) : null}
           </div>
         ))}

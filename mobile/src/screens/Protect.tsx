@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {Image, Share, Switch, Text, View} from 'react-native';
 import {Btn, Card, Chip, Field, QR, Screen, T, useApp} from '../ui';
 import {SX, cacheDir} from '../native';
@@ -19,7 +19,9 @@ export default function Protect({prefill}: {prefill?: string}) {
   const [ex, setEx] = useState(0);
   const [block, setBlock] = useState(true);
   const [web, setWeb] = useState(false);
+  const [escrow, setEscrow] = useState(false); // server can also let recipients open browser shares from Received files
   const [busy, setBusy] = useState(false);
+  useEffect(() => { api('config').then((c: any) => setEscrow(!!c?.web_escrow)).catch(() => {}); }, []);
   const [step, setStep] = useState('');
   const [err, setErr] = useState('');
   const [done, setDone] = useState<any>(null);
@@ -59,6 +61,7 @@ export default function Protect({prefill}: {prefill?: string}) {
         max_views: rule === 'once' ? 1 : rule === 'limited' ? Math.max(1, parseInt(limit, 10) || 1) : null,
         expires_at: EXPIRY[ex].ms ? new Date(Date.now() + EXPIRY[ex].ms).toISOString() : null,
         block_capture: block, owner_wrapped_key: enc.wrapped[0],
+        ...(useWeb && escrow ? {web_key: enc.key} : {}),
         recipients: list.map((e, i) => ({email: e, wrapped_key: useWeb ? null : enc.wrapped[i + 1] || null})),
       });
       fileId = created.file_id;
@@ -126,6 +129,7 @@ export default function Protect({prefill}: {prefill?: string}) {
               <View style={{flex: 1}}><T>Open in a browser (no app needed)</T><T sub size={12}>Recipients sign in with an emailed code on the website.</T></View>
               <Switch value={web} onValueChange={v => {setWeb(v); if (v && ex === 0) setEx(3);}} />
             </View>
+            {web && escrow ? <T sub size={12} style={{marginTop: 6}}>SECUREX also keeps a sealed copy of the key so the people you list can open this from Received files on the website. It is handed only to them, and removed if you take the share back.</T> : null}
             {web ? <T sub size={12} style={{marginTop: 6}}>Trade-off: the decryption key travels inside the link, screenshots cannot be blocked in a browser, and the watermark still shows who viewed it. Images and videos only, and browser links always expire within 30 days. Private mode (app only) is stronger.</T> : null}
           </View>
         ) : null}

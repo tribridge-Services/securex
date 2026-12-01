@@ -32,6 +32,8 @@ jobs:
     needs: unpack
     if: ${{ inputs.task != 'build-apk' }}
     runs-on: ubuntu-latest
+    env:
+      WEB_KEY_SECRET: ${{ secrets.WEB_KEY_SECRET }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,6 +50,19 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
           supabase functions deploy api \
+            --remote=${{ secrets.SUPABASE_PROJECT_REF }} \
+            --yes
+
+      # Optional: only runs when a GitHub secret named WEB_KEY_SECRET exists (32+ characters). It turns on "open received
+      # files in the browser" (see README). If this step fails, add the same secret by hand in Supabase:
+      # Project Settings -> Edge Functions -> Secrets. The deploy above is not affected either way.
+      - name: Set the optional web key secret
+        if: ${{ env.WEB_KEY_SECRET != '' }}
+        continue-on-error: true
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          supabase secrets set "WEB_KEY_SECRET=$WEB_KEY_SECRET" \
             --remote=${{ secrets.SUPABASE_PROJECT_REF }} \
             --yes
 

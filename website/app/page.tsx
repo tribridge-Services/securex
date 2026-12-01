@@ -1,6 +1,6 @@
 import Link from 'next/link';
-import Logo from '@/components/Logo';
 import Demo from '@/components/Demo';
+import HomeAccess from '@/components/HomeAccess';
 import { APK_URL } from '@/lib/config';
 
 const FEATURES = [
@@ -15,16 +15,7 @@ const FEATURES = [
 export default function Home() {
   return (
     <div className="wrap">
-      <div className="hero">
-        <div>
-          <p className="eyebrow">Secure file sharing for Android</p>
-          <h1>Your Files. Your Control.</h1>
-          <p className="lead">Share private files with confidence. Control who can open them, limit how many times they are viewed, and revoke access when you choose.</p>
-          <div className="row"><a className="btn" href={APK_URL}>Get SECUREX</a><Link className="btn ghost" href="/features">Explore Features</Link></div>
-          <p className="sub" style={{ fontSize: 13 }}>Android app. Sideload the APK; enable “install unknown apps” for your browser.</p>
-        </div>
-        <Logo size={300} animated />
-      </div>
+      <HomeAccess />
 
       <section aria-labelledby="demo"><h2 id="demo">See the idea</h2><Demo /></section>
 
