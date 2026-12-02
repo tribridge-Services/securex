@@ -22,7 +22,7 @@ export async function apiWith<T = any>(c: SupabaseClient, action: string, body: 
     body: JSON.stringify({ action, device_id: deviceId(), ...body }),
   });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(j.error ?? 'server_error');
+  if (!res.ok) { const e: any = new Error(j.error ?? 'server_error'); if (j.detail) e.detail = String(j.detail); throw e; }
   return j as T;
 }
 export const api = <T = any>(action: string, body: object = {}, keepalive = false) => apiWith<T>(supabase, action, body, keepalive);

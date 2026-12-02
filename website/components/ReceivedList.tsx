@@ -49,20 +49,22 @@ export default function ReceivedList({ q = '', limit }: { q?: string; limit?: nu
   const [items, setItems] = useState<Item[] | null>(null);
   const [hidden, setHidden] = useState(0);
   const [err, setErr] = useState('');
+  const [detail, setDetail] = useState('');
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let live = true;
-    setErr('');
+    setErr(''); setDetail('');
     api<{ items: Item[]; hidden?: number }>('list_received')
       .then(r => { if (live) { setItems((r.items ?? []).filter(f => f.status !== 'deleted')); setHidden(r.hidden ?? 0); } })
-      .catch(e => { if (live) setErr(e?.message in ERR ? e.message : 'network'); });
+      .catch(e => { if (live) { setErr(e?.message in ERR ? e.message : 'network'); setDetail(e?.detail ?? ''); } });
     return () => { live = false; };
   }, [tick]);
 
   if (err) return (
     <div className="card">
       <p className="err">{ERR[err] ?? 'Could not load received files. Check your connection and try again.'}</p>
+      {detail ? <p className="sub" style={{ fontSize: 13, wordBreak: 'break-word' }}>Technical detail (send this to the developer): {detail}</p> : null}
       <div className="row">
         {err === 'unauthorized' ? <Link className="btn small" href="/signin">Sign in</Link> : null}
         <button type="button" className="btn ghost small" onClick={() => setTick(t => t + 1)}>Try again</button>

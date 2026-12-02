@@ -14,8 +14,8 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-class HttpError extends Error { constructor(public status: number, public code: string) { super(code); } }
-const fail = (status: number, code: string): never => { throw new HttpError(status, code); };
+class HttpError extends Error { constructor(public status: number, public code: string, public detail?: string) { super(code); } }
+const fail = (status: number, code: string, detail?: string): never => { throw new HttpError(status, code, detail); };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const clean = (s: unknown, max = 200) => String(s ?? "").trim().slice(0, max);
 const isEmail = (s: string) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(s);
@@ -188,13 +188,19 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
   async list_received(p) {
     await claimByEmail(p); // anything addressed to this verified email that is not linked to the account yet
     // Two plain queries instead of one embedded select: a database error must show up as an error, never as "no files yet".
+    // `detail` carries the database's own message so the page can show what is wrong (it is only sent on this failure).
     const { data: rs, error } = await admin.from("file_recipients").select("file_id,status,views_used").eq("recipient_id", p.id);
-    if (error) { console.error("list_received failed", error.message); fail(500, "list_failed"); }
+    if (error) { console.error("list_received failed", error.message); fail(500, "list_failed", clean(error.message, 200)); }
     const ids = (rs ?? []).map((r: any) => r.file_id);
-    const { data: files, error: fe } = ids.length
-      ? await admin.from("secure_files").select("id,share_id,file_name,mime_type,size_bytes,status,expires_at,max_views,owner_id,upload_state,delivery,created_at").in("id", ids)
-      : { data: [], error: null };
-    if (fe) { console.error("list_received files failed", fe.message); fail(500, "list_failed"); }
+    const CORE = "id,share_id,file_name,mime_type,size_bytes,status,expires_at,max_views,owner_id,upload_state";
+    let files: any[] | null = [];
+    if (ids.length) {
+      let r = await admin.from("secure_files").select(`${CORE},delivery,created_at`).in("id", ids);
+      // A database that has not had every migration yet (or whose API schema cache is stale) must still list files.
+      if (r.error) { console.error("list_received full select failed, retrying with core columns:", r.error.message); r = await admin.from("secure_files").select(CORE).in("id", ids); }
+      if (r.error) { console.error("list_received files failed", r.error.message); fail(500, "list_failed", clean(r.error.message, 200)); }
+      files = r.data;
+    }
     const byId = new Map((files ?? []).map((f: any) => [f.id, f]));
     const mine = (rs ?? []).filter((r: any) => byId.has(r.file_id) && byId.get(r.file_id).status !== "deleted");
     const ready = mine.filter((r: any) => byId.get(r.file_id).upload_state === "ready");
@@ -437,7 +443,7 @@ Deno.serve(async (req) => {
     if (String(a.action).startsWith("admin_") && !p.is_admin) fail(403, "forbidden");
     return json(await h(p, a));
   } catch (e) {
-    if (e instanceof HttpError) return json({ error: e.code }, e.status);
+    if (e instanceof HttpError) return json(e.detail ? { error: e.code, detail: e.detail } : { error: e.code }, e.status);
     console.error(e);
     return json({ error: "server_error" }, 500);
   }
