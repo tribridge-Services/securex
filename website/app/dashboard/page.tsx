@@ -60,6 +60,7 @@ export default function Dashboard() {
       <p className="sub">Protect a new file <Link href="/protect">on the web</Link> or in the Android app. <Link href="/how-it-works">Get the app</Link></p>
       {err ? <p className="err">{err}</p> : null}
       <h2 style={{ marginTop: 32 }}>My shared files</h2>
+      <p className="sub" style={{ marginTop: -6 }}>Found a copy of one of your pictures somewhere? <Link href="/trace">Trace a leak</Link></p>
       <div className="scroll"><table><thead><tr><th>File</th><th>Recipients</th><th>Shared</th><th>Views</th><th>Status</th><th></th></tr></thead><tbody>
         {files.length === 0 ? <tr><td colSpan={6} className="sub">No shares yet.</td></tr> : files.map(f => {
           const s = st(f); const c = s === 'active' ? 'var(--ok)' : s === 'revoked' ? 'var(--danger)' : 'var(--warn)';

@@ -2,12 +2,15 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { deviceHash } from "./device.ts";
 import { escrowOn, sealWebKey, unsealWebKey, WEB_KEY_RE } from "./webkey.ts";
+import { wmSeed } from "./forensic.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const BUCKET = "protected-files";
 // Optional: lets a recipient open a browser-delivered file from "Received files" without the link. Off unless this secret is set.
 const WEB_SECRET = Deno.env.get("WEB_KEY_SECRET") ?? "";
 const ESCROW = escrowOn(WEB_SECRET);
+// Invisible watermark seeds are derived from this (see forensic.ts). Never sent anywhere.
+const WM_SECRET = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const MIMES = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime", "application/pdf"];
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -64,6 +67,23 @@ async function deviceGate(fileId: string, viewerId: string, rawDeviceId: unknown
   return data === "bound" || data === "ok" ? "ok" : data === "device_locked" ? "device_locked" : "not_authorized";
 }
 
+// Read-only version of the gate: says whether this device would be refused, without ever claiming the share for it.
+// The file card uses it, so merely LOOKING at a share (in an in-app browser, or on a phone that cannot decrypt it) can no
+// longer lock it to the wrong device. Only a successful open_file binds.
+async function deviceCheck(r: any, rawDeviceId: unknown): Promise<string> {
+  const h = await deviceHash(rawDeviceId);
+  if (!h) return "device_required";
+  return r?.device_hash && r.device_hash !== h ? "device_locked" : "ok";
+}
+
+// A recipient may have signed in on more than one phone. Seal to the one used most recently (an old phone in a drawer
+// must not win just because it registered later).
+async function latestDevice(userId: string): Promise<{ public_key: string } | null> {
+  const { data } = await admin.from("user_devices").select("public_key,last_seen,created_at").eq("user_id", userId).is("revoked_at", null);
+  const t = (d: any) => Math.max(d.last_seen ? +new Date(d.last_seen) : 0, d.created_at ? +new Date(d.created_at) : 0);
+  return [...(data ?? [])].sort((x: any, y: any) => t(y) - t(x))[0] ?? null;
+}
+
 // A share is addressed to an email, and the account is linked to it when the row is created or at sign-up. If that link
 // is missing (the row was made before the account existed, or the account was recreated), attach it now. The caller's
 // email is the verified one from `who()`, and the match is exact (never LIKE: "_" is a wildcard there).
@@ -83,7 +103,7 @@ async function webKeyOf(f: any): Promise<string | null> {
 // Decides whether the caller may open a share, WITHOUT consuming a view. Unless it is a landing-page `peek`
 // (which never hands out a file or locks a device), it also applies the one-device rule above.
 // The owner is not device-locked.
-async function access(p: any, shareId: string, via: { device?: unknown; peek?: boolean }) {
+async function access(p: any, shareId: string, via: { device?: unknown; peek?: boolean; preview?: boolean }) {
   const { data: f } = await admin.from("secure_files").select("*").eq("share_id", clean(shareId, 40)).maybeSingle();
   if (!f || f.upload_state !== "ready") return { state: "not_found", f: null, r: null, owner: false };
   const owner = f.owner_id === p.id;
@@ -96,6 +116,7 @@ async function access(p: any, shareId: string, via: { device?: unknown; peek?: b
   else if (f.expires_at && new Date(f.expires_at) <= new Date()) state = "expired";
   else if (!owner && r.status !== "active") state = "pending_key";
   else if (!owner && f.max_views != null && r.views_used >= f.max_views) state = "exhausted";
+  else if (!owner && via.preview && !via.peek) state = await deviceCheck(r, via.device); // look, never lock
   else if (!owner && !via.peek) state = await deviceGate(f.id, p.id, via.device);
   return { state, f, r, owner };
 }
@@ -118,7 +139,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     if (!isEmail(email)) fail(400, "bad_email");
     const { data: prof } = await admin.from("profiles").select("id").eq("email", email).maybeSingle();
     if (!prof) return { registered: false, public_key: null };
-    const { data: d } = await admin.from("user_devices").select("public_key").eq("user_id", prof.id).is("revoked_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const d = await latestDevice(prof.id);
     return { registered: true, public_key: d?.public_key ?? null };
   },
 
@@ -224,7 +245,8 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     await limit(`info:${p.id}`, 60, 60);
     // `peek` is for the app-link landing page, which only shows "a file was shared with you". It never locks a device.
     const peek = a.peek === true;
-    const x = await access(p, a.share_id, { device: a.device_id, peek });
+    // `preview` shows the file card (name, allowance...) and reports a device lock, but never CLAIMS the share for this device.
+    const x = await access(p, a.share_id, { device: a.device_id, peek, preview: a.preview === true });
     if (x.state === "not_found") return { state: "not_found" };
     const f: any = x.f;
     if (x.state === "not_authorized") {
@@ -245,6 +267,9 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
       state: x.state, sender_first_name: s?.first_name, sender_email: s?.email, file_name: f.file_name, mime_type: f.mime_type,
       size_bytes: f.size_bytes, max_views: f.max_views, views_used: x.r?.views_used ?? 0, expires_at: f.expires_at,
       block_capture: f.block_capture, is_owner: x.owner, delivery: f.delivery, web_ready,
+      // The file key sealed for this person's phone. Useless to anyone without that phone's private key, so it is safe to show;
+      // the app tries to unseal it BEFORE opening, so a key that is not on the phone never costs a view.
+      key_probe: x.state === "ok" && f.delivery !== "web" ? (x.owner ? f.owner_wrapped_key : x.r?.wrapped_key) ?? null : null,
     };
   },
 
@@ -282,6 +307,9 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     }
     const { data: dl, error: de } = await admin.storage.from(BUCKET).createSignedUrl(f.storage_path, 90);
     if (de || !dl) fail(500, "download_failed");
+    // Invisible mark for pictures: the seed for THIS viewing. Missing is not fatal (the visible watermark still applies).
+    let wm: string | null = null;
+    if (String(f.mime_type).startsWith("image/")) { try { wm = await wmSeed(WM_SECRET, trace); } catch (e) { console.error("wm_seed failed", (e as Error).message); } }
     if (!x.owner) {
       if (await wants(f.owner_id, "notify_opens")) await notify(f.owner_id, "opened", `${p.email} opened ${f.file_name}.`, f.id);
       if (f.max_views != null && x.r.views_used + 1 >= f.max_views) {
@@ -290,9 +318,28 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
       }
     }
     return {
-      state: "ok", trace_code: trace, wrapped_key: wrapped, web_key: webKey, download_url: dl!.signedUrl, file_name: f.file_name, mime_type: f.mime_type,
+      state: "ok", trace_code: trace, wm_seed: wm, wrapped_key: wrapped, web_key: webKey, download_url: dl!.signedUrl, file_name: f.file_name, mime_type: f.mime_type,
       size_bytes: f.size_bytes, block_capture: f.block_capture, delivery: f.delivery, viewer_email: p.email, share_id: f.share_id, expires_at: f.expires_at,
     };
+  },
+
+  // Owner only: the viewings of one picture, each with the seed of its invisible mark, so the owner's browser can look for
+  // them in a leaked copy (the matching runs in the browser: it needs the picture's pixels and about a second of CPU).
+  async trace_candidates(p, a) {
+    await limit(`trace:${p.id}`, 30, 3600);
+    const f: any = await ownFile(p.id, clean(a.file_id, 40));
+    if (!String(f.mime_type).startsWith("image/")) return { image: false, items: [] };
+    const { data: vs, error } = await admin.from("file_views").select("trace_code,viewer_id,started_at").eq("file_id", f.id).order("started_at", { ascending: false }).limit(300);
+    if (error) fail(500, "trace_failed", clean(error.message, 200));
+    const ids = [...new Set((vs ?? []).map((v: any) => v.viewer_id).filter(Boolean))];
+    const mail = new Map<string, string>();
+    if (ids.length) for (const r of (await admin.from("profiles").select("id,email").in("id", ids)).data ?? []) mail.set(r.id, r.email);
+    const items: { id: string; seed: string; email: string; at: string }[] = [];
+    for (const v of vs ?? []) {
+      try { items.push({ id: v.trace_code, seed: await wmSeed(WM_SECRET, v.trace_code), email: mail.get(v.viewer_id) ?? "(deleted account)", at: v.started_at }); } catch { /* unusable code: skip */ }
+    }
+    await log(p.id, f.id, p.id, "trace_run", "ok", { viewings: items.length });
+    return { image: true, file_name: f.file_name, items };
   },
 
   async end_view(p, a) {
@@ -306,7 +353,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     const { data: rs } = await admin.from("file_recipients").select("file_id,recipient_id,email").in("file_id", files.map((f: any) => f.id)).eq("status", "pending_key").not("recipient_id", "is", null);
     const items: unknown[] = [];
     for (const r of rs ?? []) {
-      const { data: d } = await admin.from("user_devices").select("public_key").eq("user_id", r.recipient_id).is("revoked_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      const d = await latestDevice(r.recipient_id);
       if (d) items.push({ file_id: r.file_id, recipient_id: r.recipient_id, email: r.email, owner_wrapped_key: files.find((f: any) => f.id === r.file_id)!.owner_wrapped_key, public_key: d.public_key });
     }
     return { items };

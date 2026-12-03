@@ -1,9 +1,10 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Dimensions, Image, NativeEventEmitter, NativeModules, PixelRatio, Pressable, ScrollView, Text, View} from 'react-native';
+import {Dimensions, Image, Linking, NativeEventEmitter, NativeModules, PixelRatio, Pressable, ScrollView, Text, View} from 'react-native';
 import {Badge, Btn, Card, Screen, T, useApp} from '../ui';
 import {SX, SecureXVideo, cacheDir} from '../native';
 import {api, friendly} from '../api';
 import {DENIED, prettySize, prettyType} from '../labels';
+import {WEB_HOST} from '../config';
 
 function Watermark({lines}: {lines: string[]}) {
   const [k, setK] = useState(0);
@@ -32,9 +33,11 @@ export default function Viewer({shareId}: {shareId: string}) {
   const [view, setView] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [noKey, setNoKey] = useState(false); // the file's key is sealed for a different phone (or an earlier install of the app)
   const trace = useRef('');
 
-  useEffect(() => { api('share_info', {share_id: shareId}).then(setInfo).catch(e => setErr(friendly(e))); }, [shareId]);
+  // preview: show the card and any device lock, but do not claim the share for this phone until the file really opens.
+  useEffect(() => { api('share_info', {share_id: shareId, preview: true}).then(setInfo).catch(e => setErr(friendly(e))); }, [shareId]);
   useEffect(() => () => {
     SX.stopCaptureWatch(); SX.setSecure(false); SX.purgeCache();
     if (trace.current) api('end_view', {trace_code: trace.current}).catch(() => {});
@@ -48,16 +51,22 @@ export default function Viewer({shareId}: {shareId: string}) {
 
   async function open() {
     if (busy) return;
-    setBusy(true); setErr('');
+    setBusy(true); setErr(''); setNoKey(false);
     const stamp = Date.now();
     const enc = `${cacheDir}/sx_${stamp}.sxe`, plain = `${cacheDir}/sx_${stamp}.bin`;
     try {
+      // Before a view is used: can THIS phone unseal the file key? (Re-sealing it for our own key only works if it can.)
+      if (info?.key_probe) {
+        let ok = true;
+        try { await SX.rewrap(info.key_probe, await SX.ensureDeviceKey()); } catch { ok = false; }
+        if (!ok) { setNoKey(true); return; }
+      }
       const r = await api('open_file', {share_id: shareId});
       if (r.state !== 'ok') { setInfo((i: any) => ({...i, state: r.state})); return; }
       trace.current = r.trace_code;
       await SX.download(r.download_url, enc);
       try { await SX.decryptWrapped(enc, r.wrapped_key, plain); }
-      catch { setErr('This file failed its integrity check, or its key is not on this phone. It was not opened.'); return; }
+      catch { setErr('This file failed its integrity check: it may be damaged or have been changed after it was sent. It was not opened. Ask the sender to share it again.'); return; }
       finally { await SX.deleteFile(enc); }
       SX.setSecure(!!r.block_capture);
       const pages: string[] = [];
@@ -95,7 +104,23 @@ export default function Viewer({shareId}: {shareId: string}) {
     <Screen title="Protected file">
       {!info && !err ? <T sub>Checking access…</T> : null}
       {denied ? <Card><T style={{color: info.state === 'revoked' ? p.danger : p.warn}}>{denied}</T></Card> : null}
-      {info?.state === 'ok' ? (<>
+      {info?.state === 'ok' && info.delivery === 'web' ? (<>
+        <T size={18} bold>{info.sender_first_name ?? 'A SECUREX user'} sent you a browser link.</T>
+        <Card>
+          <T bold>{info.file_name}</T>
+          <T sub>{prettyType(info.mime_type)} · {prettySize(info.size_bytes)}</T>
+          <T sub size={13} style={{marginTop: 8}}>This file opens in a web browser, not in this app. {info.web_ready ? 'Sign in on the website with this same email and open it from Received files.' : 'Open the full link the sender gave you (the long part after the # is the key). Opening it here would not work.'}</T>
+          <T sub size={13}>No view has been used.</T>
+        </Card>
+        {info.web_ready ? <Btn label="Open in my browser" onPress={() => Linking.openURL(`https://${WEB_HOST}/w/${shareId}`).catch(() => setErr('Could not open the browser.'))} /> : null}
+      </>) : null}
+      {noKey ? (
+        <Card>
+          <T style={{color: p.warn}} bold>This phone cannot open this file.</T>
+          <T sub size={13} style={{marginTop: 6}}>It was locked for a different phone, or for an earlier install of SECUREX on this phone (a new install gets a new key). No view was used. Ask {info?.sender_first_name ?? 'the sender'} to share the file with you again now that this phone is signed in.</T>
+        </Card>
+      ) : null}
+      {info?.state === 'ok' && info.delivery !== 'web' ? (<>
         <T size={18} bold>Protected file shared by {info.sender_first_name ?? 'a SECUREX user'}.</T>
         <Card>
           <T bold>{info.file_name}</T>
@@ -104,7 +129,7 @@ export default function Viewer({shareId}: {shareId: string}) {
           <T sub size={13}>{info.expires_at ? `Expires ${new Date(info.expires_at).toLocaleString()}` : 'No expiry'}</T>
           <T sub size={13}>{info.block_capture ? 'Screenshots are blocked on supported devices.' : 'Screenshots are not blocked, but captures are detected where supported.'}</T>
           <T sub size={13}>Your email appears on screen as a watermark, and the sender can see that you opened it.</T>
-          {!info.is_owner ? <T sub size={13}>This file is now locked to this phone. Other devices are refused.</T> : null}
+          {!info.is_owner ? <T sub size={13}>The first phone that opens this file keeps it. Other phones are refused.</T> : null}
         </Card>
         {!info.is_owner && info.max_views === 1 ? <Card><Badge label="VIEW ONCE" color={p.warn} /><T size={13} style={{marginTop: 6}}>Opening uses up your only view.</T></Card> : null}
         <Btn label="Open file" busy={busy} onPress={open} />

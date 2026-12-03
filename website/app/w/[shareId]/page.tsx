@@ -6,6 +6,7 @@ import OtpSignIn from '@/components/OtpSignIn';
 import { apiWith } from '@/lib/supabase';
 import { useReceiverClient } from '@/lib/receiver';
 import { decryptSX1 } from '@/lib/sx1';
+import { embedCanvas, markAmps, markField } from '@/lib/forensic';
 import { APK_URL, ANDROID_PACKAGE } from '@/lib/config';
 
 const MSG: Record<string, string> = {
@@ -68,6 +69,9 @@ function Viewer({ v, lines, onTrace, onTamper }: { v: any; lines: string[]; onTr
     createImageBitmap(blob).then(bmp => {
       const c = canvas.current!; c.width = bmp.width; c.height = bmp.height;
       const g = c.getContext('2d')!; g.drawImage(bmp, 0, 0);
+      // The invisible mark: a faint pattern over the whole picture that is unique to this viewing (see lib/forensic.ts).
+      // If it cannot be drawn the picture still opens: the visible watermark is the part that is required.
+      if (v.seed) { try { embedCanvas(g, bmp.width, bmp.height, markField(v.seed), undefined, markAmps(c)); } catch { /* visible watermark below still applies */ } }
       // Burn the viewer's identity into the pixels so a saved or captured copy still carries it.
       const fs = Math.max(14, Math.round(bmp.width / 46)); g.font = `700 ${fs}px sans-serif`;
       g.fillStyle = 'rgba(255,255,255,0.38)'; g.shadowColor = 'rgba(0,0,0,0.7)'; g.shadowBlur = 3;
@@ -145,7 +149,7 @@ function WebShareInner({ params }: { params: { shareId: string } }) {
     setInfo(null); setErr('');
     if (!authed || !sb) return;
     let live = true;
-    apiWith(sb, 'share_info', { share_id: id }).then(r => { if (live) setInfo(r); }).catch(e => { if (live) setErr(errText(e)); });
+    apiWith(sb, 'share_info', { share_id: id, preview: true }).then(r => { if (live) setInfo(r); }).catch(e => { if (live) setErr(errText(e)); });
     return () => { live = false; };
   }, [authed, sb, id, me, tick]);
 
@@ -172,7 +176,7 @@ function WebShareInner({ params }: { params: { shareId: string } }) {
       for (const k of [keyRef.current, r.web_key].filter(Boolean) as string[]) { try { bytes = await decryptSX1(buf, k); break; } catch { /* try the next key */ } }
       if (!bytes) { setErr('This file failed its integrity check, or the link is incomplete. It was not opened.'); return; }
       sessionStorage.removeItem(`sx-key-${id}`); keyRef.current = ''; setHasKey(false);
-      setView({ mime: r.mime_type, bytes, name: r.file_name, lines: ['SECUREX', `Viewed by: ${r.viewer_email}`, `Share ID: ${id} · ${r.trace_code}`] });
+      setView({ mime: r.mime_type, bytes, name: r.file_name, seed: r.wm_seed ?? '', lines: ['SECUREX', `Viewed by: ${r.viewer_email}`, `Share ID: ${id} · ${r.trace_code}`] });
     } catch (e: any) { setErr(errText(e)); }
     finally { setBusy(false); }
   }
@@ -185,7 +189,7 @@ function WebShareInner({ params }: { params: { shareId: string } }) {
       {view ? <>
         <p className="sub">{view.name}</p>
         <Viewer v={view} lines={view.lines} onTrace={reportCapture} onTamper={onTamper} />
-        <p className="sub" style={{ fontSize: 12 }}>View only. Your email and a trace code are shown on this file. {persistent ? 'Sign out when you finish on a shared computer.' : 'Closing this tab ends your session.'}</p>
+        <p className="sub" style={{ fontSize: 12 }}>View only. Your email and a trace code are shown on this file{view.seed ? ', and a faint invisible mark unique to this viewing is built into the picture' : ''}. {persistent ? 'Sign out when you finish on a shared computer.' : 'Closing this tab ends your session.'}</p>
         <p><button className="btn ghost small" onClick={() => { endView(); setView(null); setTick(t => t + 1); if (!persistent) sb?.auth.signOut(); }}>{persistent ? 'Done: close file' : 'Done: sign out and close'}</button></p>
       </> : <>
         <Logo size={72} animated />
