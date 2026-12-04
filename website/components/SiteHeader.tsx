@@ -7,6 +7,7 @@ import ThemeToggle from '@/components/ThemeToggle';
 import { supabase } from '@/lib/supabase';
 
 const LINKS = [
+  ['/guide', 'Guide'],
   ['/features', 'Features'],
   ['/how-it-works', 'How it works'],
   ['/security', 'Security'],
@@ -123,6 +124,7 @@ export default function SiteHeader() {
               <div className="sx-acct">
                 <Link href="/dashboard" className="btn" onClick={close}>Dashboard</Link>
                 <Link href="/received" className="btn" onClick={close}>Received files</Link>
+                <Link href="/trace" className="btn ghost" style={{ gridColumn: '1 / -1' }} onClick={close}>Trace a leak</Link>
               </div>
               <button type="button" className="btn ghost small" onClick={signOut} disabled={leaving}>{leaving ? 'Signing out…' : 'Sign out'}</button>
             </>

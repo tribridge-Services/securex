@@ -58,9 +58,12 @@ export default function Dashboard() {
       <div className="grid">{[['Protected files', stats?.files], ['Active shares', stats?.active], ['Revoked', stats?.revoked], ['Total views', stats?.views]].map(([l, v]) =>
         <div className="card" key={l as string}><h2 style={{ color: 'var(--electric)', margin: 0 }}>{v ?? '–'}</h2><p className="sub">{l}</p></div>)}</div>
       <p className="sub">Protect a new file <Link href="/protect">on the web</Link> or in the Android app. <Link href="/how-it-works">Get the app</Link></p>
+      <div className="sx-tools">
+        <div className="card"><h3>Trace a leak</h3><p className="sub">Found a copy of one of your pictures somewhere? Upload it and find out which viewing it came from.</p><Link className="btn" href="/trace">Trace a leak</Link></div>
+        <div className="card"><h3>Guide</h3><p className="sub">Every feature and procedure, step by step: sending, receiving, taking back, tracing.</p><Link className="btn ghost" href="/guide">Open the guide</Link></div>
+      </div>
       {err ? <p className="err">{err}</p> : null}
       <h2 style={{ marginTop: 32 }}>My shared files</h2>
-      <p className="sub" style={{ marginTop: -6 }}>Found a copy of one of your pictures somewhere? <Link href="/trace">Trace a leak</Link></p>
       <div className="scroll"><table><thead><tr><th>File</th><th>Recipients</th><th>Shared</th><th>Views</th><th>Status</th><th></th></tr></thead><tbody>
         {files.length === 0 ? <tr><td colSpan={6} className="sub">No shares yet.</td></tr> : files.map(f => {
           const s = st(f); const c = s === 'active' ? 'var(--ok)' : s === 'revoked' ? 'var(--danger)' : 'var(--warn)';

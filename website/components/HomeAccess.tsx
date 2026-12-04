@@ -40,12 +40,14 @@ export default function HomeAccess() {
           <Link className="btn" href="/received">Received files</Link>
           <Link className="btn ghost" href="/dashboard">My shared files</Link>
           <Link className="btn ghost" href="/protect">Send a file</Link>
+          <Link className="btn ghost" href="/trace">Trace a leak</Link>
         </div>
+        <p className="sub" style={{ fontSize: 14 }}>New here? <Link href="/guide">Read the guide</Link> for every feature and step.</p>
       </> : <>
         <h1 id="access">Sign in to access your files</h1>
         <p className="sub">Use the email address a file was shared with. We email you a one-time code, so there is no password to remember. If you are new, the same code creates your account.</p>
         {authed === null ? <p className="sub">Loading…</p> : <OtpSignIn />}
-        <p className="sub" style={{ fontSize: 14 }}>Want to share a file? <Link href="/protect">Protect a file</Link>.</p>
+        <p className="sub" style={{ fontSize: 14 }}>Want to share a file? <Link href="/protect">Protect a file</Link>. New here? <Link href="/guide">Read the guide</Link>.</p>
       </>}
     </section>
   );

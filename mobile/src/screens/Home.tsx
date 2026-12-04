@@ -1,9 +1,10 @@
 import React, {useEffect, useState} from 'react';
-import {Text, View} from 'react-native';
+import {Linking, Text, View} from 'react-native';
 import {supabase} from '../supabase';
 import {Btn, Card, Screen, T, useApp} from '../ui';
 import {describeEvent} from '../labels';
 import {completePending} from '../pending';
+import {WEB_HOST} from '../config';
 
 export default function Home() {
   const {p, nav, profile} = useApp();
@@ -41,6 +42,10 @@ export default function Home() {
       <Btn kind="ghost" label="Received Files" onPress={() => nav('received')} />
       <Btn kind="ghost" label={unread ? `Activity (${unread} new)` : 'Activity'} onPress={() => nav('activity')} />
       <Btn kind="ghost" label="Settings" onPress={() => nav('settings')} />
+      <T bold style={{marginTop: 24}}>Tools and help</T>
+      <T sub size={12} style={{marginTop: 4}}>These open the SECUREX website in your browser.</T>
+      <Btn kind="ghost" label="Trace a leak" onPress={() => Linking.openURL(`https://${WEB_HOST}/trace`).catch(() => setErr('Could not open the browser.'))} />
+      <Btn kind="ghost" label="Guide: every feature and step" onPress={() => Linking.openURL(`https://${WEB_HOST}/guide`).catch(() => setErr('Could not open the browser.'))} />
       <T bold style={{marginTop: 24}}>Recent activity</T>
       {recent.length === 0 ? <T sub style={{marginTop: 6}}>Nothing yet. Activity appears here once you share a file.</T> :
         recent.map(r => <Card key={r.id} style={{padding: 12, marginTop: 8}}><T>{describeEvent(r)}</T><T sub size={12}>{new Date(r.created_at).toLocaleString()}</T></Card>)}

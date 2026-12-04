@@ -103,6 +103,9 @@ Leave the secret unset and nothing changes: no key ever reaches the server and t
 
 If you enable it, your privacy policy should say so. Suggested wording for `legal/privacy.md` (not applied for you): "For browser-delivered files, if the sender allows it, we keep the file's decryption key in sealed form so the listed recipients can open the file from their account. The key is removed when the sender takes the share back or deletes it. Private files shared to the Android app are never opened by us."
 
+## The in-app and on-site guide
+**Menu → Guide** (website, no sign-in needed) is a full instruction card: getting started, sending from the website and the app, opening what you were sent, taking access back, watermarks, tracing a leak, devices, app versus browser, and a fix-it list. The signed-in menu, the front page and the dashboard also link **Trace a leak**, and the Android app's home screen has **Tools and help** buttons that open **Trace a leak** and the guide in the phone's browser. If you change how a feature works, update `website/app/guide/page.tsx` too.
+
 ## Tracing a leaked picture (invisible mark)
 Every time a recipient opens a **picture** in a browser, the viewer builds a faint pattern into it that is unique to that viewing, on top of the visible watermark. The pattern is spread over the whole picture, so it survives a screenshot, a JPEG re-save, resizing, plain margins around the picture and a crop of a few percent.
 - **To use it:** sign in, open **My shared files**, tap **Trace a leak**, pick which of your pictures it is a copy of, and upload the copy you found. Your browser looks for each viewer's pattern in it and says whether it found one (and whose viewing it was). The leaked copy is checked on your device and is not uploaded. Crop the copy to just the picture first, and use the largest version you have.

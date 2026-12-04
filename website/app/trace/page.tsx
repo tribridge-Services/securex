@@ -107,7 +107,7 @@ export default function TracePage() {
         <li>A determined person with technical skill can weaken or remove it, and a photo taken of a screen usually destroys it.</li>
         <li>Rotating this project's Supabase service-role key changes how marks are generated, so pictures viewed before the change can no longer be traced.</li>
       </ul>
-      <p><Link href="/dashboard">Back to the dashboard</Link></p>
+      <p><Link href="/guide#trace">Step-by-step instructions</Link> · <Link href="/dashboard">Back to the dashboard</Link></p>
     </section></div>
   );
 }

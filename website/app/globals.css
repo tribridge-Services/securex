@@ -82,3 +82,20 @@ footer{border-top:1px solid var(--line);padding:32px 0;color:var(--sub);font-siz
 .sx-access .notice{text-align:left}
 .sx-appbar-short{display:none}.sx-appbar-t{white-space:nowrap}
 @media(max-width:480px){.sx-appbar-s,.sx-appbar-full{display:none}.sx-appbar-short{display:inline}}
+
+/* Guide page */
+.sx-guide{max-width:820px}
+.sx-guide .card{margin-top:18px;scroll-margin-top:84px}
+.sx-guide h2{margin-top:0}.sx-guide h3{margin:22px 0 8px;font-size:18px}
+.sx-guide .steps{margin:12px 0}
+.sx-guide code{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:.92em}
+.sx-toc div{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.sx-toc a{display:inline-block;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--text);font-size:15px}
+.sx-toc a:hover{text-decoration:none;border-color:var(--electric);color:var(--electric)}
+.sx-guide details{border:1px solid var(--line);border-radius:14px;background:var(--bg);margin-top:10px;padding:0 14px}
+.sx-guide summary{cursor:pointer;padding:13px 0;font-weight:600}
+.sx-guide details[open] summary{color:var(--electric)}
+.sx-guide details p{margin:0 0 14px}
+.sx-tools{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin:6px 0 4px}
+.sx-tools .card{display:flex;flex-direction:column;gap:6px;margin:0}.sx-tools .card h3{margin:0}.sx-tools .card p{margin:0;flex:1}
+.sx-guide .steps li{padding:16px 14px 16px 54px}.sx-guide .steps li::before{left:12px;top:14px;width:30px;height:30px}
