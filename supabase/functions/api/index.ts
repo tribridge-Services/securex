@@ -3,6 +3,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { deviceHash } from "./device.ts";
 import { escrowOn, sealWebKey, unsealWebKey, WEB_KEY_RE } from "./webkey.ts";
 import { wmSeed } from "./forensic.ts";
+import { AiError, checkImage, geminiRead, matchReadings, modelList, readingsFromText } from "./traceai.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const BUCKET = "protected-files";
@@ -11,6 +12,9 @@ const WEB_SECRET = Deno.env.get("WEB_KEY_SECRET") ?? "";
 const ESCROW = escrowOn(WEB_SECRET);
 // Invisible watermark seeds are derived from this (see forensic.ts). Never sent anywhere.
 const WM_SECRET = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+// Optional: lets the owner have Google Gemini read the visible watermark off a leaked screenshot (Trace a leak). Off unless a key is set.
+const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
+const GEMINI_MODELS = modelList(Deno.env.get("GEMINI_MODEL"));
 const MIMES = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime", "application/pdf"];
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -130,7 +134,7 @@ const senderOf = async (id: string) => (await admin.from("profiles").select("fir
 
 const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
   async config() {
-    return { max_file_mb: Math.min(50, Number(await cfg("max_file_mb")) || 50), web_escrow: ESCROW };
+    return { max_file_mb: Math.min(50, Number(await cfg("max_file_mb")) || 50), web_escrow: ESCROW, trace_ai: GEMINI_KEY.length >= 20 };
   },
 
   async lookup_recipient(p, a) {
@@ -340,6 +344,61 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     }
     await log(p.id, f.id, p.id, "trace_run", "ok", { viewings: items.length });
     return { image: true, file_name: f.file_name, items };
+  },
+
+  // Owner only: who is behind a trace code read off a leaked screenshot or photo (the visible watermark prints it next to the
+  // viewer's email). Works for every file type. A code that belongs to someone else's file looks exactly like an unknown code.
+  async trace_lookup(p, a) {
+    await limit(`tracecode:${p.id}`, 60, 3600);
+    const code = String(a.code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!/^[A-Z2-9]{8}$/.test(code)) return { found: false };
+    const { data: v } = await admin.from("file_views").select("trace_code,file_id,viewer_id,started_at,ended_at").eq("trace_code", code).maybeSingle();
+    if (!v) return { found: false };
+    const { data: f } = await admin.from("secure_files").select("id,file_name,mime_type,owner_id").eq("id", v.file_id).maybeSingle();
+    if (!f || f.owner_id !== p.id) return { found: false };
+    const { data: who } = await admin.from("profiles").select("email").eq("id", v.viewer_id).maybeSingle();
+    await log(p.id, f.id, p.id, "trace_run", "ok", { lookup: true });
+    return { found: true, trace_code: code, email: who?.email ?? "(deleted account)", file_name: f.file_name, mime_type: f.mime_type, started_at: v.started_at, ended_at: v.ended_at ?? null, is_you: v.viewer_id === p.id };
+  },
+
+  // Owner only, optional: the browser sends a downscaled copy of a leaked screenshot, Gemini transcribes the visible watermark,
+  // and only readings that match a code on the caller's OWN files (exactly, or one wrong character away) are returned.
+  // The picture is never stored here. Whatever the model says is untrusted: it can only ever select among the owner's own viewings.
+  async trace_read(p, a) {
+    if (GEMINI_KEY.length < 20) fail(503, "ai_off");
+    await limit(`traceai:${p.id}`, 15, 3600);
+    const mime = checkImage(a.image);
+    if (!mime) fail(400, "bad_image");
+    let reads;
+    try { reads = readingsFromText((await geminiRead({ mime, b64: a.image }, GEMINI_KEY, GEMINI_MODELS)).text); }
+    catch (e) {
+      if (e instanceof AiError) fail(e.code === "ai_busy" ? 503 : 502, e.code, e.detail);
+      throw e;
+    }
+    const { data: mine } = await admin.from("secure_files").select("id,file_name,mime_type").eq("owner_id", p.id);
+    const files = new Map<string, any>((mine ?? []).map((f: any) => [f.id, f]));
+    const ids = [...files.keys()];
+    const views: any[] = [];
+    for (let i = 0; i < ids.length && views.length < 20000; i += 100) {
+      const { data } = await admin.from("file_views").select("trace_code,file_id,viewer_id,started_at,ended_at").in("file_id", ids.slice(i, i + 100)).limit(5000);
+      views.push(...(data ?? []));
+    }
+    const hits = matchReadings(reads, views);
+    const viewerIds = [...new Set(hits.map((h) => h.row.viewer_id).filter(Boolean))];
+    const mail = new Map<string, string>();
+    if (viewerIds.length) for (const r of (await admin.from("profiles").select("id,email").in("id", viewerIds)).data ?? []) mail.set(r.id, r.email);
+    await log(p.id, hits[0]?.row.file_id ?? null, p.id, "trace_run", "ok", { ai: true, readings: reads.length, matches: hits.length });
+    return {
+      read: reads.slice(0, 6),
+      matches: hits.map((h) => {
+        const who = mail.get(h.row.viewer_id) ?? "(deleted account)";
+        const f = files.get(h.row.file_id);
+        return {
+          how: h.how, trace_code: h.row.trace_code, email: who, file_name: f?.file_name ?? "", mime_type: f?.mime_type ?? "", started_at: h.row.started_at, ended_at: h.row.ended_at ?? null,
+          is_you: h.row.viewer_id === p.id, email_on_picture: h.read.email || null, email_agrees: h.read.email ? h.read.email === String(who).toLowerCase() : null,
+        };
+      }),
+    };
   },
 
   async end_view(p, a) {

@@ -92,6 +92,8 @@ export default function Guide() {
       <div className="card" id="trace">
         <h2>Trace a leak</h2>
         <p className="sub">Use this when a picture you shared turns up somewhere it should not be. Start from the menu (when signed in) → <b>Trace a leak</b>, or from the Dashboard.</p>
+        <p><b>Two ways, easiest first.</b> (1) <b>Read the watermark.</b> If the leaked copy still shows the line “Viewed by: email · CODE”, type the 8-character code into the “Can you still read the watermark?” box. It names the viewer straight away, for pictures, videos and PDFs. If you would rather not type it, and your service has AI reading switched on, upload the screenshot under “Let AI read it”: Google’s Gemini reads the printed text and SECUREX checks it against your own files’ viewings. (2) <b>Check the hidden mark</b> when that text has been cropped or painted out. This works on pictures opened in a browser.</p>
+        <p className="sub"><b>About the AI option.</b> It sends the picture to Google, so you tick a box each time to agree. On the free Gemini plan Google may keep what it receives and use it to improve its products, so only use it for copies you are comfortable sending. The AI only reads text: it cannot see the hidden mark, and it cannot name anyone, because a code it reads counts only if it matches a viewing of one of <i>your</i> files. A “close match” means it misread one character, so compare it with the picture yourself. The hidden-mark search never leaves your device.</p>
         <ol className="steps">
           <li><b>Get the best copy you can.</b> The original file is best; a screenshot works. Crop it to just the picture (no phone frame, page or comments around it) and use the largest version you have.</li>
           <li>Open <Link href="/trace">Trace a leak</Link> and <b>choose which of your pictures</b> it is a copy of.</li>
@@ -101,7 +103,7 @@ export default function Guide() {
             <span className="sub" style={{ display: 'block', marginTop: 6 }}><b>Possible match</b> is a lead, usually because the copy is small, cropped or compressed. Try a larger or tighter copy.</span>
             <span className="sub" style={{ display: 'block', marginTop: 6 }}><b>No match</b> does not clear anyone: the mark cannot be read from a photo of a screen, a hard crop, a tiny image, or a picture that is nearly all black or white.</span>
           </li>
-          <li><b>What it means.</b> It tells you whose viewing the picture came from, not who passed it on afterwards, and it is evidence rather than court-proof. Only pictures opened in a <i>browser</i> carry the invisible mark; videos, PDFs and files opened in the app carry only the visible watermark, so for those, the email and trace code printed on the leaked screenshot are what identify the viewer.</li>
+          <li><b>What it means.</b> It tells you whose viewing the picture came from, not who passed it on afterwards, and it is evidence rather than court-proof. Only pictures opened in a <i>browser</i> carry the invisible mark; videos, PDFs and files opened in the app carry only the visible watermark, so for those use the trace code box above.</li>
         </ol>
         <div className="row"><Link className="btn" href="/trace">Open Trace a leak</Link></div>
       </div>
