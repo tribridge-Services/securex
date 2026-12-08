@@ -15,6 +15,8 @@ const ERR: Record<string, string> = {
   not_found: 'This file could not be found.',
   not_active: 'This share is no longer active.',
   upload_missing: 'The upload did not finish. Try again.',
+  missing_web_key: 'The server did not accept the file key. Update the app and try again.',
+  key_store_failed: 'The server could not store the key that lets your recipients open this file. Run migration 0005 in the Supabase SQL Editor, then try again.',
   server_error: 'Something went wrong on our side. Try again.',
 };
 export const friendly = (e: any): string => {

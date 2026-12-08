@@ -3,10 +3,10 @@ export default function How() {
   return (
     <div className="wrap"><section><p className="eyebrow">How it works</p><h1>From file to revoked, step by step</h1>
       <ol className="steps">
-        <li><b>Install and sign in.</b> Install the Android app, enter your email, then the code we send you.</li>
-        <li><b>Protect a file.</b> Choose a file and your rules. The phone encrypts it and creates a key just for each recipient.</li>
-        <li><b>Share the link.</b> Use the Android share sheet or show the QR code.</li>
-        <li><b>The recipient opens it.</b> In the app, or in any browser if you chose a browser link. They sign in with an emailed code. The server checks who they are, whether access is revoked or expired, and how many views remain.</li>
+        <li><b>Sign in.</b> Use the Android app or this website: enter your email, then the code we send you.</li>
+        <li><b>Protect a file.</b> Choose a file and your rules. It is encrypted before it leaves your phone or browser.</li>
+        <li><b>Type who may open it.</b> Enter their email addresses. There is no link: tell them to sign in to this site with that address.</li>
+        <li><b>The recipient opens it.</b> They sign in on this website with their email and an emailed code, go to Received files and tap the file. The server checks who they are, whether access is revoked or expired, and how many views remain.</li>
         <li><b>The file is shown with a watermark.</b> Their email and a trace code float across the screen. Capture blocking applies where supported.</li>
         <li><b>You stay in control.</b> Watch activity, extend expiry, or press Take Back. The next attempt is refused.</li>
       </ol>

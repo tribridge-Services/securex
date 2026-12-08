@@ -18,7 +18,8 @@ export const DENIED: Record<string, string> = {
   expired: 'This share has expired.',
   not_authorized: "This account isn't authorised to open this file. Sign in with the email address the sender used.",
   pending_key: "The sender hasn't finished approving your access yet. Ask them to open SECUREX once, then try again.",
-  not_found: 'This file could not be found. The link may be wrong or the share was deleted.',
+  not_found: 'This file could not be found. It may have been deleted by the sender.',
   device_locked: 'Access denied. This file is locked to the first device it was opened on, and this is a different device. Open it on that device, or ask the sender to share it again.',
   device_required: 'This version of SECUREX is out of date. Update the app and try again.',
+  key_unavailable: 'This file was sent before sign-in delivery existed, so it cannot be opened. Ask the sender to send it again.',
 };

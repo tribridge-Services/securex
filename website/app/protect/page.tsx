@@ -1,12 +1,23 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import OtpSignIn from '@/components/OtpSignIn';
-import QR from '@/components/QR';
 import { api, supabase } from '@/lib/supabase';
 import { bytesToB64u, encryptSX1, sha256Hex, sniffType } from '@/lib/sx1';
 
-const EXPIRY: [string, number][] = [['1 hour', 3600e3], ['24 hours', 864e5], ['7 days', 6048e5], ['30 days', 2592e6]];
+const EXPIRY: [string, number][] = [['1 hour', 3600e3], ['24 hours', 864e5], ['7 days', 6048e5], ['30 days', 2592e6], ['No expiry', 0]];
 const MAX = 50 * 1048576;
+const ERR: Record<string, string> = {
+  rate_limited: 'Too many shares in a short time. Wait a few minutes and try again.',
+  account_suspended: 'This account has been suspended.',
+  unsupported_type: 'This file type is not supported. Use a JPG, PNG, WEBP, MP4 or MOV.',
+  bad_size: 'Files must be 50 MB or smaller.',
+  no_recipients: 'Add at least one recipient email.',
+  bad_expiry: 'Choose an expiry time in the future.',
+  missing_web_key: 'The server did not accept the file key. Refresh the page and try again.',
+  key_store_failed: 'The server could not store the key that lets your recipients open this file. Run migration 0005 in the Supabase SQL Editor (see the README), then try again.',
+  unauthorized: 'Your session ended. Sign in again.',
+};
 
 export default function Protect() {
   const [authed, setAuthed] = useState<boolean | null>(null);
@@ -20,11 +31,9 @@ export default function Protect() {
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState('');
   const [err, setErr] = useState('');
-  const [link, setLink] = useState('');
+  const [detail, setDetail] = useState('');
+  const [sent, setSent] = useState<{ name: string; to: string[] } | null>(null);
   const [copied, setCopied] = useState(false);
-  const [escrow, setEscrow] = useState(false); // the server can let recipients open this from Received files
-  const [allow, setAllow] = useState(true);
-  const [sentEscrow, setSentEscrow] = useState(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setAuthed(!!data.session));
@@ -32,10 +41,8 @@ export default function Protect() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  useEffect(() => { if (authed) api<{ web_escrow?: boolean }>('config').then(c => setEscrow(!!c.web_escrow)).catch(() => {}); }, [authed]);
-
   async function pick(f: File | undefined) {
-    setErr(''); setFile(null); setPreview('');
+    setErr(''); setDetail(''); setFile(null); setPreview('');
     if (!f) return;
     const real = sniffType(new Uint8Array(await f.slice(0, 16).arrayBuffer()));
     if (!real) return setErr('Unsupported file. Use a JPG, PNG, WEBP, MP4 or MOV. PDFs need the Android app.');
@@ -47,7 +54,7 @@ export default function Protect() {
   async function go(e: React.FormEvent) {
     e.preventDefault();
     if (busy || !file) return;
-    setBusy(true); setErr('');
+    setBusy(true); setErr(''); setDetail('');
     let fileId = '';
     try {
       const list = [...new Set(emails.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean))];
@@ -57,52 +64,60 @@ export default function Protect() {
       const key = crypto.getRandomValues(new Uint8Array(32));
       const blob = await encryptSX1(file, key);
       setStep('Registering the share…');
+      // No link is created. The key goes to the server, which keeps it sealed and hands it only to the people listed here
+      // after they sign in with their email and an emailed code.
       const created = await api('create_share', {
         file_name: file.name, mime_type: mime, size_bytes: file.size, audience: 'listed', delivery: 'web',
         max_views: rule === 'once' ? 1 : rule === 'limited' ? Math.max(1, parseInt(limit, 10) || 1) : null,
-        expires_at: new Date(Date.now() + EXPIRY[ex][1]).toISOString(), block_capture: true,
+        expires_at: EXPIRY[ex][1] ? new Date(Date.now() + EXPIRY[ex][1]).toISOString() : null, block_capture: true,
         recipients: list.map(x => ({ email: x })),
-        ...(escrow && allow ? { web_key: bytesToB64u(key) } : {}),
+        web_key: bytesToB64u(key),
       });
       fileId = created.file_id;
       setStep('Uploading the encrypted file…');
       const up = await supabase.storage.from('protected-files').uploadToSignedUrl(created.upload_path, created.upload_token, blob, { contentType: 'application/octet-stream' });
       if (up.error) throw new Error('upload_failed');
       await api('finalize_share', { file_id: fileId, sha256: await sha256Hex(blob) });
-      setSentEscrow(escrow && allow);
-      setLink(`${location.origin}/w/${created.share_id}#k=${bytesToB64u(key)}`);
+      setSent({ name: file.name, to: list });
     } catch (e: any) {
       if (fileId) { try { await api('delete_share', { file_id: fileId }); } catch {} }
-      setErr(e.message === 'upload_failed' ? 'The upload failed. Check your connection and try again.' : e.message?.includes(' ') ? e.message : 'Something went wrong. Try again in a minute.');
+      const m = String(e?.message ?? '');
+      setErr(m === 'upload_failed' ? 'The upload failed. Check your connection and try again.' : ERR[m] ?? (m.includes(' ') ? m : 'Something went wrong. Try again in a minute.'));
+      if (e?.detail) setDetail(String(e.detail));
     }
     setBusy(false); setStep('');
   }
 
+  function again() { setSent(null); setFile(null); setPreview(''); setEmails(''); setErr(''); setDetail(''); setCopied(false); }
+
   if (authed === null) return <div className="wrap"><section><p className="sub">Loading…</p></section></div>;
   if (!authed) return <div className="wrap"><section style={{ maxWidth: 460 }}><p className="eyebrow">Send a file</p><h1 style={{ fontSize: 34 }}>Sign in to protect a file</h1><OtpSignIn hint="We email you a one-time code." /></section></div>;
 
-  if (link) return (
-    <div className="wrap"><section style={{ maxWidth: 560 }}>
-      <p className="eyebrow">Done</p><h1 style={{ fontSize: 34 }}>Your protected link</h1>
-      <div className="card">
-        <input type="text" readOnly value={link} onFocus={e => e.target.select()} aria-label="Protected link" />
-        <div className="row">
-          <button className="btn" onClick={() => { navigator.clipboard.writeText(link); setCopied(true); }}>{copied ? 'Copied' : 'Copy link'}</button>
-          {typeof navigator !== 'undefined' && 'share' in navigator ? <button className="btn ghost" onClick={() => navigator.share({ text: 'A protected file for you on SECUREX', url: link }).catch(() => {})}>Share…</button> : null}
+  if (sent) {
+    const site = location.origin;
+    const note = `I sent you a protected file on SECUREX (${sent.name}).\n1. Open ${site}\n2. Type your email address and tap "Send sign-in code"\n3. Enter the code that arrives in your email\n4. Open "Received files" and tap the file.`;
+    return (
+      <div className="wrap"><section style={{ maxWidth: 560 }}>
+        <p className="eyebrow">Sent</p><h1 style={{ fontSize: 34 }}>Your file is on its way</h1>
+        <div className="card">
+          <p><b>{sent.name}</b> is ready for {sent.to.length === 1 ? 'this person' : 'these people'}:</p>
+          <ul>{sent.to.map(x => <li key={x}>{x}</li>)}</ul>
+          <p className="sub">There is no link to send. They go to <b>{site.replace(/^https?:\/\//, '')}</b>, sign in with that email address (a one-time code is emailed to them), and open the file from <b>Received files</b>. Anyone else is refused.</p>
+          <div className="row">
+            <button className="btn" onClick={() => { navigator.clipboard.writeText(note).then(() => setCopied(true)).catch(() => {}); }}>{copied ? 'Copied' : 'Copy a message for them'}</button>
+            {typeof navigator !== 'undefined' && 'share' in navigator ? <button className="btn ghost" onClick={() => navigator.share({ text: note }).catch(() => {})}>Share…</button> : null}
+          </div>
+          <div className="row"><button className="btn ghost" onClick={again}>Send another file</button><Link className="btn ghost" href="/dashboard">My shared files</Link></div>
+          <p className="sub" style={{ fontSize: 13 }}>Manage or take back access any time in your <Link href="/dashboard">dashboard</Link>.</p>
         </div>
-        <div style={{ textAlign: 'center', margin: '12px 0' }}><QR value={link} size={180} /></div>
-        {sentEscrow
-          ? <p className="notice warn"><b>Copy it now.</b> We cannot show this link again. The people you listed can also open the file from <b>Received files</b> after they sign in, without the link.</p>
-          : <p className="notice warn"><b>Copy it now.</b> The decryption key is in the part after the # and is not stored on our servers, so we cannot show this link again. Send the whole link.</p>}
-        <p className="sub">Only the email addresses you listed can open it. Anyone else sees “Access denied”. Manage or take back access in your <a href="/dashboard">dashboard</a>.</p>
-      </div>
-    </section></div>
-  );
+      </section></div>
+    );
+  }
 
   return (
     <div className="wrap"><section style={{ maxWidth: 560 }}>
       <p className="eyebrow">Send a file</p><h1 style={{ fontSize: 34 }}>Protect a file</h1>
-      <p className="sub">Your browser encrypts the file before it is uploaded. Recipients sign in with an emailed code. Images and videos up to 50 MB; for PDFs use the Android app.</p>
+      <p className="sub">Your browser encrypts the file before it is uploaded. Type the email addresses of the people who may open it: they sign in with an emailed code and find it under Received files. No link needed. Images and videos up to 50 MB; for PDFs use the Android app.</p>
       <form onSubmit={go} className="card">
         <label htmlFor="f">Choose a file</label>
         <input id="f" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" onChange={e => pick(e.target.files?.[0])} disabled={busy} />
@@ -115,19 +130,11 @@ export default function Protect() {
         {rule === 'limited' ? <input type="text" inputMode="numeric" value={limit} onChange={e => setLimit(e.target.value)} aria-label="Views per person" /> : null}
         <label htmlFor="x" style={{ display: 'block', marginTop: 14 }}>Expires after</label>
         <select id="x" value={ex} onChange={e => setEx(Number(e.target.value))}>{EXPIRY.map(([l], i) => <option key={l} value={i}>{l}</option>)}</select>
-        {escrow ? <>
-          <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', marginTop: 14, cursor: 'pointer' }}>
-            <input type="checkbox" checked={allow} onChange={e => setAllow(e.target.checked)} style={{ width: 20, height: 20, margin: '2px 0 0', flexShrink: 0 }} />
-            <span>Let them open it from their <b>Received files</b> too</span>
-          </label>
-          <p className="sub" style={{ fontSize: 13 }}>{allow
-            ? 'SECUREX keeps a sealed copy of the key for this, and hands it only to the people you listed. Turn this off and only the full link can open the file; not even SECUREX can.'
-            : 'Link-only: only the full link (with the key after the #) opens this file. Not even SECUREX can open it.'}</p>
-        </> : null}
-        <p className="sub" style={{ fontSize: 13 }}>Always on: end-to-end encryption, a watermark with the viewer’s email and a trace code, view-only display. Links expire within 30 days.</p>
+        <p className="sub" style={{ fontSize: 13 }}>Always on: encryption before upload, a watermark with the viewer’s email and a trace code, view-only display, and a lock to the first device that opens it. SECUREX keeps the file key sealed and gives it only to the people you list, after they sign in.</p>
         {step ? <p className="sub">{step}</p> : null}
         {err ? <p className="err">{err}</p> : null}
-        <div className="row"><button className="btn" disabled={busy || !file}>{busy ? 'Working…' : 'Encrypt and create link'}</button></div>
+        {detail ? <p className="sub" style={{ fontSize: 13, wordBreak: 'break-word' }}>Technical detail: {detail}</p> : null}
+        <div className="row"><button className="btn" disabled={busy || !file}>{busy ? 'Working…' : 'Encrypt and send'}</button></div>
       </form>
     </section></div>
   );

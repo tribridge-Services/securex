@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { api } from '@/lib/supabase';
 
 // Web version of the Android app's Received screen. Data comes from the same `list_received` API action.
+// This is how files are delivered: the recipient signs in with an emailed code and opens the file here. No link is involved.
 type Item = {
   id: string; share_id: string; file_name: string; mime_type: string; size_bytes: number;
   status: string; expires_at: string | null; max_views: number | null; views_used: number;
@@ -79,7 +80,7 @@ export default function ReceivedList({ q = '', limit }: { q?: string; limit?: nu
       {unfinished}
       <div className="card">
         <p>No files have been shared with you yet.</p>
-        <p className="sub">A file appears here when it is shared with the exact email address you are signed in with. Not seeing one? Check that the sender used that address.</p>
+        <p className="sub">A file appears here when it is sent to the exact email address you are signed in with. Not seeing one? Ask the sender which address they used, or sign out and sign in with that one.</p>
       </div>
     </>
   );
@@ -99,7 +100,9 @@ export default function ReceivedList({ q = '', limit }: { q?: string; limit?: nu
         {shown.map(({ f, s }) => (
           <div className="card" key={f.id}>
             <div className="row" style={{ margin: 0, justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'nowrap' }}>
-              <b style={{ overflowWrap: 'anywhere' }}>{f.file_name}</b>
+              {s === 'active' && (f.delivery !== 'web' || f.web_ready)
+                ? <Link href={f.delivery === 'web' ? `/w/${f.share_id}` : `/s/${f.share_id}`} style={{ overflowWrap: 'anywhere', fontWeight: 700 }}>{f.file_name}</Link>
+                : <b style={{ overflowWrap: 'anywhere' }}>{f.file_name}</b>}
               <span className="badge" style={{ color: COLOR[s], borderColor: COLOR[s], flexShrink: 0 }}>{s.toUpperCase()}</span>
             </div>
             <p className="sub" style={{ fontSize: 13 }}>From {f.sender_first_name || 'a SECUREX user'} · {TYPE[f.mime_type] ?? f.mime_type} · {prettySize(f.size_bytes)}</p>
@@ -107,12 +110,12 @@ export default function ReceivedList({ q = '', limit }: { q?: string; limit?: nu
             {NOTE[s] ? <p className="sub" style={{ fontSize: 13 }}>{NOTE[s]}</p> : null}
             {s === 'active' ? (
               f.delivery === 'web'
-                // Opens here when the sender allowed it (the server holds a sealed key). Otherwise the key exists only in the link (after the #).
+                // Sign-in delivery: the server holds the sealed key, so signing in is all it takes. The key is released only on open.
                 ? f.web_ready
-                  ? <div className="row"><Link className="btn small" href={`/w/${f.share_id}`}>Open in browser</Link><span className="sub" style={{ fontSize: 13 }}>Shown with your email as a watermark.</span></div>
-                  : <p className="sub" style={{ fontSize: 13 }}>Link-only file: open the full link you were sent in your web browser (it includes the key after the # sign).</p>
-                // /s/ is the landing page: it only peeks, so just listing or visiting it never locks the share to a device.
-                : <div className="row"><Link className="btn small" href={`/s/${f.share_id}`}>Open in SECUREX</Link><span className="sub" style={{ fontSize: 13 }}>Private file: opens in the Android app.</span></div>
+                  ? <div className="row"><Link className="btn small" href={`/w/${f.share_id}`}>Open file</Link><span className="sub" style={{ fontSize: 13 }}>Shown with your email as a watermark.</span></div>
+                  : <p className="sub" style={{ fontSize: 13 }}>This file was sent before sign-in delivery existed, so it cannot be opened from here. Ask {f.sender_first_name || 'the sender'} to send it again.</p>
+                // PDFs only: they open in the Android app. /s/ is the landing page, so just visiting it never locks the share to a device.
+                : <div className="row"><Link className="btn small" href={`/s/${f.share_id}`}>Open in SECUREX app</Link><span className="sub" style={{ fontSize: 13 }}>PDF files open in the Android app.</span></div>
             ) : null}
           </div>
         ))}

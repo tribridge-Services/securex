@@ -40,33 +40,33 @@ export default function Guide() {
           <li><b>Choose a file.</b> Pictures (JPG, PNG, WEBP) and videos (MP4, MOV) up to 50 MB. PDFs are sent from the Android app. Your browser encrypts the file before it leaves your device.</li>
           <li><b>Who can open it.</b> Type the recipients’ email addresses, separated by commas. Only those people can open it. Anyone else sees “Access denied”.</li>
           <li><b>Viewing rule.</b> Unlimited views, <b>View once</b>, or <b>Limited views</b> (a number of views per person).</li>
-          <li><b>Expires after.</b> 1 hour, 24 hours, 7 days or 30 days. Browser links never last longer than 30 days.</li>
-          <li><b>Optional: “Let them open it from their Received files too”</b> (only shown if the site owner has turned it on). The recipient can then open the file from their account without needing the full link. This stores a sealed copy of the file’s key on the server, so use it only when that trade-off suits you. It is removed when you take the share back or delete it.</li>
-          <li>Tap <b>Encrypt and create link</b>. Copy the whole link (the long part after the <code>#</code> is the key) or show the QR code, and send it to your recipients.</li>
+          <li><b>Expires after.</b> 1 hour, 24 hours, 7 days, 30 days or no expiry.</li>
+          
+          <li>Tap <b>Encrypt and send</b>. There is no link. Tell your recipients to open this website, sign in with the email address you typed (a one-time code is emailed to them) and open the file from <b>Received files</b>. The confirmation page has a ready-made message you can copy.</li>
         </ol>
         <h3>In the Android app</h3>
         <ol className="steps">
           <li>Home → <b>Protect a File</b> → <b>Choose a file</b> (pictures, videos or PDFs).</li>
           <li><b>Who can open it:</b> People I list (type their emails) or Only me.</li>
           <li><b>Viewing rules</b> and <b>Expires after</b>, as above.</li>
-          <li><b>Protection:</b> <i>Block screenshots and recording</i> (supported Android devices only) and <i>Open in a browser (no app needed)</i>. Leave the browser switch off for a private file that only opens in the app.</li>
-          <li><b>Encrypt and create link</b>, then <b>Share link</b> (WhatsApp, email and so on) or show the QR code.</li>
+          <li><b>Protection:</b> <i>Block screenshots and recording</i> (supported Android devices only). Pictures and videos are delivered through the website sign-in; PDFs open in the recipient’s Android app.</li>
+          <li><b>Encrypt and send.</b> When it finishes, the app shows who can open the file and a message you can share. It contains the website address only, never a file link.</li>
         </ol>
-        <h3>Private file or browser link?</h3>
+        <h3>Pictures and videos, or PDFs?</h3>
         <ul className="sub">
-          <li><b>Private (app only):</b> the key is sealed to each recipient’s phone, so even we cannot open it. Recipients need the Android app. If they have not signed in on it yet when you send, the file waits until you next open SECUREX after they have. Best for sensitive files.</li>
-          <li><b>Browser link:</b> opens in any browser after an emailed code. The key travels in the link, screenshots cannot be blocked, and the watermark still shows who looked. Pictures and videos only.</li>
+          <li><b>PDFs (app only):</b> the key is sealed to each recipient’s phone, so even we cannot open it. Recipients need the Android app. If they have not signed in on it yet when you send, the file waits until you next open SECUREX after they have. Also used for “Only me” files.</li>
+          <li><b>Pictures and videos (website sign-in):</b> recipients open them in any browser after signing in with an emailed code. SECUREX keeps the file key sealed on the server and gives it only to the people you listed. Screenshots cannot be blocked in a browser, and the watermark still shows who looked.</li>
         </ul>
       </div>
 
       <div className="card" id="receive">
         <h2>Open a file you were sent</h2>
         <ol className="steps">
-          <li><b>Tap the link</b> you were sent, or sign in at the website and open <b>Received files</b> (menu, or the front page after signing in). It lists everything shared with the email you signed in with.</li>
-          <li><b>Sign in</b> with the email address the sender used. If you see “not authorised”, you are signed in with a different address.</li>
+          <li><b>Go to the website and sign in</b> with the email address the sender used. We email you a one-time code. Then open <b>Received files</b> (menu, or the front page after signing in). It lists everything sent to that address.</li>
+          <li><b>Not seeing it?</b> If a file is missing or you see “not authorised”, you are signed in with a different address than the one the sender typed. Sign out and sign in with that exact address.</li>
           <li><b>Check the card.</b> It shows who sent it, the file type, views left and when it expires. Looking at the card costs nothing.</li>
           <li><b>Tap Open file.</b> Each open uses one view. The file appears with your email and a trace code moving across it. There is no save, download or share button.</li>
-          <li><b>Private files open in the Android app only.</b> <b>Browser files</b> open in a browser: with the full link, or from Received files if the sender allowed that.</li>
+          <li><b>Pictures and videos open in your browser</b> from Received files. <b>PDFs open in the Android app only</b> (sign in there with the same email and open the file from Received files).</li>
           <li><b>One device per file.</b> The first device that opens a file keeps it. Another phone or browser is refused, and the sender is told. If you changed phone or reinstalled the app, ask the sender to share the file again.</li>
         </ol>
       </div>
@@ -123,7 +123,7 @@ export default function Guide() {
         <div className="scroll"><table><thead><tr><th></th><th>Android app</th><th>Browser</th></tr></thead><tbody>
           <tr><td>Files</td><td>Pictures, videos, PDFs</td><td>Pictures and videos</td></tr>
           <tr><td>Who can open</td><td>Recipients who have the app</td><td>Anyone you list, with an emailed code</td></tr>
-          <tr><td>Key</td><td>Sealed to each phone, never leaves it</td><td>In the link (and optionally sealed on the server)</td></tr>
+          <tr><td>Key</td><td>Sealed to each phone, never leaves it</td><td>Sealed on the server, given only to listed, signed-in recipients</td></tr>
           <tr><td>Screenshots</td><td>Can be blocked on supported phones</td><td>Cannot be blocked</td></tr>
           <tr><td>Watermark</td><td>Visible, always on</td><td>Visible, always on, plus the invisible mark on pictures</td></tr>
         </tbody></table></div>
@@ -135,10 +135,10 @@ export default function Guide() {
         <details><summary>“The server could not load your files” on Received files</summary><p className="sub">Tap Try again. If it keeps happening, copy the line under “Technical detail” and send it to the site owner.</p></details>
         <details><summary>Received files is empty</summary><p className="sub">You are probably signed in with a different email than the one the sender typed. Sign out and sign in with that exact address. Files from before you had an account appear after you sign in.</p></details>
         <details><summary>The app says “This phone cannot open this file”</summary><p className="sub">The file’s key was made for another phone, or for an earlier install of the app on this one. No view was used. Ask the sender to share the file again while this phone is signed in.</p></details>
-        <details><summary>The app says the file is “a browser link”</summary><p className="sub">It was sent as a browser link and opens in a web browser, not the app. Sign in at the website with the same email and open it from Received files, or use the full link the sender gave you, including the part after the <code>#</code>.</p></details>
+        <details><summary>The app says the file opens in a browser</summary><p className="sub">Pictures and videos open on the website, not in the app. Tap Open in my browser, sign in with the same email and open it from Received files.</p></details>
         <details><summary>“Locked to the first device”</summary><p className="sub">Open it on the device you used first, or ask the sender to share it again.</p></details>
         <details><summary>“Viewing allowance used up” or “expired”</summary><p className="sub">Ask the sender to extend it or share it again.</p></details>
-        <details><summary>The link opens the browser instead of the app</summary><p className="sub">Use the “Open in SECUREX” button on the page, or open the file from Received files in the app.</p></details>
+        <details><summary>A file says it was sent before sign-in delivery existed</summary><p className="sub">Files sent with an older version cannot be opened from Received files. Ask the sender to send them again.</p></details>
       </div>
 
       <div className="card" id="limits">

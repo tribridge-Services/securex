@@ -1,6 +1,6 @@
-import React, {useEffect, useState} from 'react';
+import React, {useState} from 'react';
 import {Image, Share, Switch, Text, View} from 'react-native';
-import {Btn, Card, Chip, Field, QR, Screen, T, useApp} from '../ui';
+import {Btn, Card, Chip, Field, Screen, T, useApp} from '../ui';
 import {SX, cacheDir} from '../native';
 import {api, friendly, retry} from '../api';
 import {WEB_HOST} from '../config';
@@ -18,10 +18,7 @@ export default function Protect({prefill}: {prefill?: string}) {
   const [limit, setLimit] = useState('3');
   const [ex, setEx] = useState(0);
   const [block, setBlock] = useState(true);
-  const [web, setWeb] = useState(false);
-  const [escrow, setEscrow] = useState(false); // server can also let recipients open browser shares from Received files
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api('config').then((c: any) => setEscrow(!!c?.web_escrow)).catch(() => {}); }, []);
   const [step, setStep] = useState('');
   const [err, setErr] = useState('');
   const [done, setDone] = useState<any>(null);
@@ -36,7 +33,6 @@ export default function Protect({prefill}: {prefill?: string}) {
       return setErr("The file's contents do not match its type, so it was rejected.");
     if (f.size <= 0 || f.size > 50 * 1048576) return setErr('Files must be 50 MB or smaller.');
     setFile({uri: f.uri, name: f.name, size: f.size, mime: real});
-    if (real === 'application/pdf') setWeb(false);
   }
 
   async function go() {
@@ -48,7 +44,9 @@ export default function Protect({prefill}: {prefill?: string}) {
       const list = audience === 'listed' ? [...new Set(emails.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean))] : [];
       if (audience === 'listed' && !list.length) throw new Error('Add at least one recipient email.');
       if (list.some(e => !/^\S+@\S+\.\S+$/.test(e))) throw new Error('One of the email addresses is not valid.');
-      const useWeb = web && audience === 'listed' && file.mime !== 'application/pdf';
+      // Pictures and videos for listed people are delivered through the website: they sign in with their email and an emailed
+      // code and open the file from Received files. No link. PDFs (and "Only me") stay in the Android app.
+      const useWeb = audience === 'listed' && file.mime !== 'application/pdf';
       setStep('Preparing keys…');
       const own = await SX.ensureDeviceKey();
       const pubs: string[] = [];
@@ -61,14 +59,14 @@ export default function Protect({prefill}: {prefill?: string}) {
         max_views: rule === 'once' ? 1 : rule === 'limited' ? Math.max(1, parseInt(limit, 10) || 1) : null,
         expires_at: EXPIRY[ex].ms ? new Date(Date.now() + EXPIRY[ex].ms).toISOString() : null,
         block_capture: block, owner_wrapped_key: enc.wrapped[0],
-        ...(useWeb && escrow ? {web_key: enc.key} : {}),
+        ...(useWeb ? {web_key: enc.key} : {}),
         recipients: list.map((e, i) => ({email: e, wrapped_key: useWeb ? null : enc.wrapped[i + 1] || null})),
       });
       fileId = created.file_id;
       setStep('Uploading the encrypted file…');
       await retry(() => SX.upload(out, created.upload_url, 'application/octet-stream'));
       await api('finalize_share', {file_id: fileId, sha256: enc.sha256});
-      setDone({...created, web: useWeb, key: enc.key, pending: useWeb ? [] : list.filter((_, i) => !enc.wrapped[i + 1])});
+      setDone({...created, web: useWeb, to: list, name: file.name, pending: useWeb ? [] : list.filter((_, i) => !enc.wrapped[i + 1])});
     } catch (e: any) {
       if (fileId) { try { await api('delete_share', {file_id: fileId}); } catch {} }
       setErr(friendly(e));
@@ -79,15 +77,24 @@ export default function Protect({prefill}: {prefill?: string}) {
   }
 
   if (done) {
-    const url = done.web ? `https://${WEB_HOST}/w/${done.share_id}#k=${done.key}` : `https://${WEB_HOST}/s/${done.share_id}`;
+    const site = `https://${WEB_HOST}`;
+    const note = done.web
+      ? `${profile.first_name} sent you a protected file on SECUREX (${done.name}).\n1. Open ${site}\n2. Type your email address and tap "Send sign-in code"\n3. Enter the code that arrives in your email\n4. Open "Received files" and tap the file.`
+      : `${profile.first_name} sent you a protected PDF on SECUREX (${done.name}). Open the SECUREX app, sign in with your email (a code is emailed to you) and open it from Received Files.`;
     return (
-      <Screen title="File protected">
-        <T sub>Share ID {done.share_id}</T>
-        {done.web ? <T sub size={13}>Recipients open this link in any browser and sign in with an emailed code. Send the whole link: the part after the # is the decryption key.</T> : null}
-        <Card><T selectable>{url}</T></Card>
-        <View style={{alignItems: 'center', marginTop: 16}}><QR value={url} /></View>
+      <Screen title="File sent">
+        <T sub>{done.name}</T>
+        <Card>
+          <T bold>Who can open it</T>
+          {done.to.length ? done.to.map((e: string) => <T key={e}>{e}</T>) : <T>Only you</T>}
+        </Card>
+        {done.to.length ? (
+          <Card>
+            <T>There is no link to send. {done.web ? `They go to ${WEB_HOST}, sign in with that email address (a one-time code is emailed to them) and open the file from Received files.` : 'They open the SECUREX app, sign in with that email address and open the file from Received Files.'}</T>
+          </Card>
+        ) : null}
         {done.pending.length ? <Card><T>{done.pending.join(', ')} {done.pending.length === 1 ? "doesn't" : "don't"} have SECUREX yet. They get access after they sign up and you open SECUREX once more.</T></Card> : null}
-        <Btn label="Share link" onPress={() => Share.share({message: `${profile.first_name} shared a protected file with you on SECUREX: ${url}`})} />
+        {done.to.length ? <Btn label="Share instructions" onPress={() => Share.share({message: note})} /> : null}
         <Btn kind="ghost" label="Done" onPress={() => reset('home')} />
       </Screen>
     );
@@ -123,21 +130,16 @@ export default function Protect({prefill}: {prefill?: string}) {
           <View style={{flex: 1}}><T>Block screenshots and recording</T><T sub size={12}>Works on supported Android devices only.</T></View>
           <Switch value={block} onValueChange={setBlock} />
         </View>
-        {audience === 'listed' && file?.mime !== 'application/pdf' ? (
-          <View style={{marginTop: 14}}>
-            <View style={{flexDirection: 'row', alignItems: 'center'}}>
-              <View style={{flex: 1}}><T>Open in a browser (no app needed)</T><T sub size={12}>Recipients sign in with an emailed code on the website.</T></View>
-              <Switch value={web} onValueChange={v => {setWeb(v); if (v && ex === 0) setEx(3);}} />
-            </View>
-            {web && escrow ? <T sub size={12} style={{marginTop: 6}}>SECUREX also keeps a sealed copy of the key so the people you list can open this from Received files on the website. It is handed only to them, and removed if you take the share back.</T> : null}
-            {web ? <T sub size={12} style={{marginTop: 6}}>Trade-off: the decryption key travels inside the link, screenshots cannot be blocked in a browser, and the watermark still shows who viewed it. Images and videos only, and browser links always expire within 30 days. Private mode (app only) is stronger.</T> : null}
-          </View>
+        {audience === 'listed' ? (
+          <T sub size={12} style={{marginTop: 14}}>{file?.mime === 'application/pdf'
+            ? 'PDFs open in the SECUREX Android app: your recipients sign in there with their email.'
+            : 'Your recipients sign in on the SECUREX website with their email and an emailed code, then open the file from Received files. No link is sent. Screenshots cannot be blocked in a browser, and the watermark still shows who viewed it.'}</T>
         ) : null}
         <T sub size={12} style={{marginTop: 10}}>Always on: end-to-end encryption, a watermark with the viewer's email and a trace code, and no save or export option for viewers.</T>
       </Card>
       {err ? <Text style={{color: p.danger, marginTop: 12}}>{err}</Text> : null}
       {busy ? <T sub style={{marginTop: 12}}>{step}</T> : null}
-      <Btn label="Encrypt and create link" busy={busy} disabled={!file} onPress={go} />
+      <Btn label="Encrypt and send" busy={busy} disabled={!file} onPress={go} />
     </Screen>
   );
 }

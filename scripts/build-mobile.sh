@@ -3,7 +3,10 @@
 set -euo pipefail
 : "${SUPABASE_URL:?add the SUPABASE_URL secret in GitHub}"
 : "${SUPABASE_ANON_KEY:?add the SUPABASE_ANON_KEY secret in GitHub}"
-: "${WEB_HOST:?add the WEB_HOST secret in GitHub (your Render host, e.g. securex-web.onrender.com)}"
+: "${WEB_HOST:?add the WEB_HOST secret in GitHub (your Render host, e.g. securex-1-8mr1.onrender.com: copy it from your Render service page, no https://)}"
+# People paste the address with https:// or a trailing slash, or with spaces. Keep only the bare host so links never come out as https://https://...
+WEB_HOST="$(printf '%s' "$WEB_HOST" | tr -d '[:space:]' | sed -E 's#^https?://##; s#/.*$##')"
+echo "Website host baked into this APK: $WEB_HOST"
 CONTACT_EMAIL="${CONTACT_EMAIL:-servicestribridge@gmail.com}"
 APP=build/SecureX
 PKG=com/ashrafabdalla/securex

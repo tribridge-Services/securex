@@ -1,14 +1,16 @@
 // SECUREX API: one Edge Function, many actions. Runs with service_role, so every action re-checks the caller.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { deviceHash } from "./device.ts";
-import { escrowOn, sealWebKey, unsealWebKey, WEB_KEY_RE } from "./webkey.ts";
+import { escrowOn, sealSecret, sealWebKey, unsealWebKey, WEB_KEY_RE } from "./webkey.ts";
 import { wmSeed } from "./forensic.ts";
 import { AiError, checkImage, geminiRead, matchReadings, modelList, readingsFromText } from "./traceai.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const BUCKET = "protected-files";
-// Optional: lets a recipient open a browser-delivered file from "Received files" without the link. Off unless this secret is set.
-const WEB_SECRET = Deno.env.get("WEB_KEY_SECRET") ?? "";
+// Sign-in delivery: a recipient signs in with an emailed code and opens the file from "Received files". No link is ever needed.
+// The file key is kept sealed with WEB_KEY_SECRET when that is set, otherwise with this project's service-role key (always present),
+// so this works with no extra setup. Do not change the secret later: files sealed under the old one stop opening.
+const WEB_SECRET = sealSecret(Deno.env.get("WEB_KEY_SECRET"), Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"));
 const ESCROW = escrowOn(WEB_SECRET);
 // Invisible watermark seeds are derived from this (see forensic.ts). Never sent anywhere.
 const WM_SECRET = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -154,15 +156,15 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     if (!MIMES.includes(mime)) fail(400, "unsupported_type");
     if (!Number.isFinite(size) || size <= 0 || size > maxMb * 1048576) fail(400, "bad_size");
     const audience = a.audience === "sender_only" ? "sender_only" : "listed";
-    // "web" = the recipient opens it in a browser; the file key travels in the link fragment, never to this server.
+    // "web" = the recipient signs in on the website and opens it from Received files. The sender's client hands over the file
+    // key (web_key); the server keeps it sealed and releases it only to the listed, signed-in recipient. "app" = Android app only.
     const delivery = a.delivery === "web" ? "web" : "app";
+    if (delivery === "web" && (!ESCROW || !WEB_KEY_RE.test(String(a.web_key ?? "")))) fail(400, "missing_web_key");
     if (delivery === "web" && (audience !== "listed" || mime === "application/pdf")) fail(400, "web_unsupported");
     const maxViews = a.max_views == null ? null : Math.max(1, Math.min(1000, Math.floor(Number(a.max_views)) || 1));
     const expires = a.expires_at ? new Date(a.expires_at) : null;
     if (expires && (isNaN(+expires) || +expires <= Date.now())) fail(400, "bad_expiry");
-    // Browser links carry the key in the link, so they always expire (30 days at most).
-    const cap = new Date(Date.now() + 30 * 864e5);
-    const expiresAt = delivery === "web" && (!expires || expires > cap) ? cap : expires;
+    const expiresAt = expires; // no link carries a key any more, so there is no forced expiry
     if (!a.owner_wrapped_key && delivery !== "web") fail(400, "missing_key");
     const emails = audience === "listed"
       ? [...new Set<string>((a.recipients ?? []).map((r: any) => clean(r.email, 254).toLowerCase()))].filter((e) => isEmail(e) && e !== p.email).slice(0, 20)
@@ -176,12 +178,15 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     if (error || !f) fail(500, "create_failed");
     const path = `${p.id}/${f!.id}.sxe`;
     await admin.from("secure_files").update({ storage_path: path }).eq("id", f!.id);
-    // Escrow is the sender's choice per share (the client only sends `web_key` when they allow it) and needs WEB_KEY_SECRET.
-    if (delivery === "web" && ESCROW && WEB_KEY_RE.test(String(a.web_key ?? ""))) {
+    // The sealed key is what lets the recipient open the file after signing in, so a share without it is useless:
+    // if it cannot be stored, undo the whole share and say why (never leave a file nobody can open).
+    if (delivery === "web") {
+      let why = "";
       try {
         const { error: ke } = await admin.from("file_web_keys").insert({ file_id: f!.id, sealed: await sealWebKey(WEB_SECRET, f!.id, String(a.web_key)) });
-        if (ke) console.error("web key not stored (is migration 0005 applied?)", ke.message);
-      } catch (e) { console.error("web key seal failed", e); }
+        if (ke) { why = ke.message; console.error("web key not stored (is migration 0005 applied?)", ke.message); }
+      } catch (e) { why = (e as Error).message; console.error("web key seal failed", e); }
+      if (why) { await admin.from("secure_files").delete().eq("id", f!.id); fail(500, "key_store_failed", clean(why, 200)); }
     }
     for (const e of emails) {
       const wk = clean((a.recipients ?? []).find((r: any) => clean(r.email, 254).toLowerCase() === e)?.wrapped_key, 2000) || null;
@@ -235,7 +240,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     const owners = [...new Set(ready.map((r: any) => byId.get(r.file_id).owner_id))];
     const { data: profs } = owners.length ? await admin.from("profiles").select("id,first_name").in("id", owners) : { data: [] };
     const webIds = ESCROW ? ready.filter((r: any) => byId.get(r.file_id).delivery === "web").map((r: any) => r.file_id) : [];
-    const { data: wk } = webIds.length ? await admin.from("file_web_keys").select("file_id").in("file_id", webIds) : { data: [] };
+    const { data: wk } = webIds.length ? await admin.from("file_web_keys").select("file_id").in("file_id", webIds) : { data: [] }; // a browser file without a sealed key (sent before sign-in delivery) is reported web_ready: false
     const sealed = new Set((wk ?? []).map((k: any) => k.file_id));
     const items = ready.map((r: any) => {
       const f = byId.get(r.file_id);
@@ -264,7 +269,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
     const s = await senderOf(f.owner_id);
     if (x.state === "ok") await log(f.owner_id, f.id, p.id, "recipient_authenticated", "ok");
     else await log(f.owner_id, f.id, p.id, "access_denied", x.state);
-    // `web_ready`: the browser can open this without the key in the link (escrow on and the sender allowed it).
+    // `web_ready`: a sealed key is stored, so the browser can open this after sign-in. False only for files sent before sign-in delivery.
     const web_ready = !!(await webKeyOf(f));
     if (peek) return { state: x.state, sender_first_name: s?.first_name, delivery: f.delivery, web_ready }; // no file details on a peek
     return {
@@ -286,7 +291,7 @@ const H: Record<string, (p: any, a: any) => Promise<unknown>> = {
       if (x.state === "device_locked") await deviceDenied(f, p); else await log(f.owner_id, f.id, p.id, "access_denied", x.state);
       return { state: x.state };
     }
-    // Browser files: the key comes from the link (the client says so with have_key) or from the sealed copy, if any.
+    // Browser files: the key comes from the sealed copy (older pages may still send a key from a link, flagged with have_key).
     // Check this BEFORE a view is used, so a file that cannot be decrypted never costs the recipient a view.
     let webKey: string | null = null;
     if (f.delivery === "web") {

@@ -13,11 +13,11 @@ const MSG: Record<string, string> = {
   exhausted: "This file's viewing allowance has been used up.",
   expired: 'This share has expired.',
   pending_key: "The sender hasn't finished approving your access yet.",
-  not_found: 'This file could not be found. The link may be wrong or the share was deleted.',
+  not_found: 'This file could not be found. It may have been deleted by the sender.',
 };
 const errText = (e: any) => ({ rate_limited: 'Too many attempts. Wait a minute and try again.', account_suspended: 'This account has been suspended.' } as Record<string, string>)[e?.message] ?? 'Something went wrong. Check your connection and try again.';
 
-// A share link. The page is for signing in: once the account is verified, the server says whether the file opens in a
+// App landing page (used for PDF files, which open only in the Android app). The page is for signing in: once the account is verified, the server says whether the file opens in a
 // browser (go straight to the viewer) or only in the Android app (offer the app).
 export default function Share({ params }: { params: { shareId: string } }) {
   const id = params.shareId;
@@ -47,7 +47,7 @@ export default function Share({ params }: { params: { shareId: string } }) {
       <p className="eyebrow">Protected file</p>
       {authed === false && sb ? <>
         <h1>Sign in to access this file</h1>
-        <p className="sub">Someone shared a protected file with you. Sign in with the email address it was sent to. We email you a one-time code, so there is no password.</p>
+        <p className="sub">Sign in with the email address the file was sent to. We email you a one-time code, so there is no password.</p>
         <OtpSignIn client={sb} />
       </> : <>
         <h1>{info?.state === 'ok' ? 'Your file is ready' : info ? 'This file isn’t available' : 'Checking your access'}</h1>

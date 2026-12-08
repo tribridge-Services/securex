@@ -15,10 +15,10 @@ const MSG: Record<string, string> = {
   expired: 'This share has expired.',
   not_authorized: "This account isn't authorised to open this file. Sign in with the email address the sender used.",
   pending_key: 'This file is not ready to open yet.',
-  not_found: 'This file could not be found. The link may be wrong or the share was deleted.',
+  not_found: 'This file could not be found. It may have been deleted by the sender.',
   device_locked: 'Access denied. This file is locked to the first device it was opened on, and this is a different device. Open it on that device, or ask the sender to share it again.',
   device_required: 'This page is out of date. Refresh it and try again.',
-  key_unavailable: 'This file cannot be opened from your account. Open the full link you were sent, including everything after the # sign.',
+  key_unavailable: 'This file was sent before sign-in delivery existed, so it cannot be opened from your account. Ask the sender to send it again.',
 };
 const errText = (e: any) => ({ rate_limited: 'Too many attempts. Wait a minute and try again.', account_suspended: 'This account has been suspended.' } as Record<string, string>)[e?.message] ?? 'Something went wrong. Check your connection and try again.';
 
@@ -171,10 +171,10 @@ function WebShareInner({ params }: { params: { shareId: string } }) {
       const res = await fetch(r.download_url);
       if (!res.ok) throw new Error('download_failed');
       const buf = await res.arrayBuffer();
-      // The key in the link wins; the sealed copy (when the sender allowed one) covers a link opened without it.
+      // The sealed key from the server is the normal path. A key left from an old link (keyRef) is still tried first if there is one.
       let bytes: Uint8Array | null = null;
       for (const k of [keyRef.current, r.web_key].filter(Boolean) as string[]) { try { bytes = await decryptSX1(buf, k); break; } catch { /* try the next key */ } }
-      if (!bytes) { setErr('This file failed its integrity check, or the link is incomplete. It was not opened.'); return; }
+      if (!bytes) { setErr('This file failed its integrity check, so it was not opened. Ask the sender to send it again.'); return; }
       sessionStorage.removeItem(`sx-key-${id}`); keyRef.current = ''; setHasKey(false);
       setView({ mime: r.mime_type, bytes, name: r.file_name, seed: r.wm_seed ?? '', lines: ['SECUREX', `Viewed by: ${r.viewer_email}`, `Share ID: ${id} · ${r.trace_code}`] });
     } catch (e: any) { setErr(errText(e)); }
@@ -196,10 +196,10 @@ function WebShareInner({ params }: { params: { shareId: string } }) {
         {authed === false && sb ? <>
           <p className="eyebrow">Protected file</p>
           <h1 style={{ fontSize: 32 }}>Sign in to access this file</h1>
-          <p className="sub">Sign in with the email address the sender used. We email you a one-time code.</p>
+          <p className="sub">Sign in with the email address the file was sent to. We email you a one-time code.</p>
           <div style={{ maxWidth: 460, margin: '0 auto' }}><OtpSignIn client={sb} /></div>
         </> : <h1 style={{ fontSize: 32 }}>A protected file was shared with you</h1>}
-        {info?.state === 'ok' && !canOpen && info.delivery === 'web' ? <div className="notice">This link is missing its decryption key. Open the full link you were sent, including everything after the # sign.</div> : null}
+        {info?.state === 'ok' && !canOpen && info.delivery === 'web' ? <div className="notice">This file was sent before sign-in delivery existed, so it cannot be opened from your account. Ask {info.sender_first_name || 'the sender'} to send it again.</div> : null}
         {authed && !info && !err ? <p className="sub">Checking access…</p> : null}
         {info?.state === 'not_authorized' ? (
           <div className="notice" style={{ textAlign: 'left' }}>

@@ -105,11 +105,11 @@ export default function Viewer({shareId}: {shareId: string}) {
       {!info && !err ? <T sub>Checking access…</T> : null}
       {denied ? <Card><T style={{color: info.state === 'revoked' ? p.danger : p.warn}}>{denied}</T></Card> : null}
       {info?.state === 'ok' && info.delivery === 'web' ? (<>
-        <T size={18} bold>{info.sender_first_name ?? 'A SECUREX user'} sent you a browser link.</T>
+        <T size={18} bold>{info.sender_first_name ?? 'A SECUREX user'} sent you a file.</T>
         <Card>
           <T bold>{info.file_name}</T>
           <T sub>{prettyType(info.mime_type)} · {prettySize(info.size_bytes)}</T>
-          <T sub size={13} style={{marginTop: 8}}>This file opens in a web browser, not in this app. {info.web_ready ? 'Sign in on the website with this same email and open it from Received files.' : 'Open the full link the sender gave you (the long part after the # is the key). Opening it here would not work.'}</T>
+          <T sub size={13} style={{marginTop: 8}}>This file opens in a web browser, not in this app. {info.web_ready ? 'Tap the button, sign in on the website with this same email and open it.' : 'It was sent before sign-in delivery existed, so it cannot be opened. Ask the sender to send it again.'}</T>
           <T sub size={13}>No view has been used.</T>
         </Card>
         {info.web_ready ? <Btn label="Open in my browser" onPress={() => Linking.openURL(`https://${WEB_HOST}/w/${shareId}`).catch(() => setErr('Could not open the browser.'))} /> : null}

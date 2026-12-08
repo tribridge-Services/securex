@@ -92,6 +92,7 @@ jobs:
             echo "### SECUREX APK built"
             echo "- Package: com.ashrafabdalla.securex"
             echo "- Version: 1.0.0 (code 1)"
+            echo "- Website address built into the app: \`https://$(printf '%s' "${{ secrets.WEB_HOST }}" | tr -d '[:space:]' | sed -E 's#^https?://##; s#/.*$##')\` (must open your SECUREX site in a browser; if it does not, fix the WEB_HOST secret and rebuild)"
             echo "- Signing SHA-256 (put this in Render as ANDROID_SHA256): \`$FP\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

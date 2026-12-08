@@ -4,7 +4,7 @@ import HomeAccess from '@/components/HomeAccess';
 import { APK_URL } from '@/lib/config';
 
 const FEATURES = [
-  ['End-to-end encryption', 'Files are encrypted on your phone with AES-256-GCM before upload. Keys stay in the Android Keystore.'],
+  ['Encrypted before upload', 'Files are encrypted on your phone or in your browser with AES-256-GCM before upload. The server stores only the encrypted file.'],
   ['Named recipients', 'Only the people you list can open a file, after signing in with an emailed one-time code.'],
   ['View once, limits, expiry', 'View allowances and expiry are enforced by the server, atomically, so parallel attempts cannot beat the limit.'],
   ['Take back', 'Revoke access whenever you choose. Future opens are refused by the backend, not just hidden in the app.'],
@@ -22,8 +22,8 @@ export default function Home() {
       <section><p className="eyebrow">How it works</p><h2>Four steps, one owner</h2>
         <ol className="steps">
           <li><b>Protect.</b> Pick a file. SECUREX encrypts it on your phone and uploads only the encrypted copy.</li>
-          <li><b>Share.</b> Send the link or QR code with the Android share sheet.</li>
-          <li><b>Open.</b> The recipient signs in with an emailed code. The server checks permissions, expiry and remaining views.</li>
+          <li><b>Send.</b> Type the email addresses of the people who may open it. There is no link to send.</li>
+          <li><b>Open.</b> The recipient signs in with their email and an emailed code, then opens the file from Received files. The server checks permissions, expiry and remaining views.</li>
           <li><b>Take back.</b> Revoke at any time. The recipient sees that access was revoked by the owner.</li>
         </ol>
       </section>

@@ -19,8 +19,8 @@ SECUREX provides no way to edit, save or export a protected file. It cannot stop
 ## 6. Watermarks and tracing
 Viewers' emails are shown on screen and logged. A watermark and trace code are evidence, not proof of who physically held the device.
 
-## 7. Browser links
-Browser links trade some protection for convenience. They cannot block screenshots, and the key is carried in the link you share. Use private (app) mode for sensitive files.
+## 7. Opening files in a browser
+Pictures and videos are opened in a browser after the recipient signs in with their email and an emailed code. This trades some protection for convenience: a browser cannot block screenshots, and the file key is kept on our servers in sealed form so listed recipients can open the file. Use the Android app's private mode (PDFs, or Only me) for sensitive files.
 
 ## 8. Accounts
 Sign-in is by emailed one-time code. You are responsible for your email account. We may suspend accounts that break these terms or abuse the service.
